@@ -20,7 +20,9 @@ while IFS= read -r line; do
             ;;
     esac
 done <"$root/Cargo.toml"
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/session-recall/$version"
+# With the processor where the shell knows it, as on a Mac: a home folder can move
+# from one with Intel to one with Apple Silicon, where its program does not run.
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/session-recall/$version${HOSTTYPE:+-$HOSTTYPE}"
 for program in "$cache/session-recall" "$cache/session-recall.exe"; do
     if [ -x "$program" ]; then
         exec "$program" "$@"

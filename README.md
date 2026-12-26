@@ -35,7 +35,7 @@ Then start a new session. That makes the plugin download a ready-made program of
 | macOS 11 or later, Apple Silicon and Intel | yes | not yet |
 | Windows, only with [Git for Windows](https://git-scm.com/downloads/win) | yes | not yet |
 
-If the program does not run on your computer, or there is none for it (Alpine Linux, for example), it is built from source instead. That needs [Rust](https://rustup.rs) 1.88 or later, and takes a minute or two. If that does not work either, the plugin says so once and stays out of the way. Please [open an issue](https://github.com/dorukozgen/session-recall/issues) when that happens on a system in the table.
+If the program does not run on your computer, or there is none for it (Alpine Linux, for example), it is built from source instead. That needs [Rust](https://rustup.rs) 1.88 or later, on a Mac also Apple's command line tools (`xcode-select --install`), and takes a minute or two. If that does not work either, the plugin says so once and stays out of the way. Please [open an issue](https://github.com/dorukozgen/session-recall/issues) when that happens on a system in the table.
 
 To use the command in your own terminal as well, with Rust installed:
 
@@ -51,19 +51,19 @@ These are the commands behind it. They work in your terminal as well.
 
 | Question | Command |
 |---|---|
-| Anything, in your own words | `session-recall recall what did we decide about redirects` |
+| Anything, in your own words | `session-recall recall "what did we decide about redirects?"` |
 | Which files did we change last in the shop, and why? | `session-recall files --project shop` |
 | Which sessions did I work in last, and which are unfinished? | `session-recall list` |
-| Which session was the domain setup in? | `session-recall list domain setup` |
+| Which session was the domain setup in? | `session-recall list "domain setup"` |
 | How did that session end? | `session-recall read 7c1e09ab` |
-| Every message with these words | `session-recall search redirect rule` |
+| Every message with these words | `session-recall search "redirect rule"` |
 
 ### Recall
 
 The examples are from a small, made-up history.
 
 ```console
-$ session-recall recall which redirect did we choose for www
+$ session-recall recall "which redirect did we choose for www?"
 3 sessions, 2 KB, 0.00 s, the best match holds 100% of the question
 
 ~/code/shop  "Checkout bug"
@@ -100,7 +100,7 @@ The session in which something happened last comes first. "unfinished" means tha
 ### Search and read
 
 ```console
-$ session-recall search redirect rule --project shop
+$ session-recall search "redirect rule" --project shop
 2 matches in 1 session (3 sessions, 3 KB, 0.0 s)
 
 ~/code/shop  "Domain setup"
@@ -148,7 +148,7 @@ Changes are grouped by the request they were made for. Edits, shell commands and
 
 - Everything runs on your computer. The program makes no network requests and never writes to your sessions. Only the script that starts it goes online, to download the program once per version. That comes from this repository's releases and has to match [checksums.txt](checksums.txt).
 - What is recalled becomes part of the current conversation, like any file Claude opens. That can be from another project.
-- To be fast, the program remembers where in your sessions the messages are. That index holds positions, the names of the folders and sessions they are in, and nothing of what was said. Only your user can read it. It is in `~/.cache/session-recall` and can be deleted at any time. With `SESSION_RECALL_NO_INDEX=1` it is not kept.
+- To be fast, the program remembers where in your sessions the messages are. That index holds positions, the names of the folders and sessions they are in, and nothing of what was said. Only your user can read it. It is in `~/.cache/session-recall` and can be deleted at any time. With `SESSION_RECALL_NO_INDEX` set to `1` it is not kept ([how to set it](#good-to-know)).
 - Text that looks like a password, key or token is replaced with `[redacted]` before anything is looked for in it, so searching for such a value finds nothing. This is a safety net that works by pattern, not a guarantee.
 
 ### Turning the automatic part off
@@ -166,7 +166,7 @@ Run `/plugin configure session-recall@dorukozgen` and set "Recall automatically"
 - Only sessions on this computer are looked at, and only as long as Claude Code keeps them (`cleanupPeriodDays`, 30 days by default).
 - What subagents wrote is not searched. The files they changed are listed.
 - The transcript format is internal to Claude Code and can change. Lines the program does not recognise are skipped.
-- If you would rather not run a downloaded program, set `SESSION_RECALL_FROM_SOURCE=1` before starting Claude Code and it is built from source.
+- If you would rather not run a downloaded program, put `{"env": {"SESSION_RECALL_FROM_SOURCE": "1"}}` into `~/.claude/settings.json` before you install the plugin, and it is built from source. Setting it in a terminal only works for what is started there, not for an app that is started from the Dock or a menu.
 
 ## Speed
 

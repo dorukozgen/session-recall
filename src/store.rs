@@ -108,9 +108,18 @@ impl Store {
     /// The name under which Claude Code keeps the sessions of the project in a folder.
     pub(crate) fn project_of(&self, folder: &Path) -> String {
         let folder = folder.to_string_lossy();
-        let is_there = |name: &String| self.sessions.iter().any(|one| one.project == *name);
-        let named = spellings(&folder).into_iter().find(is_there);
-        named.unwrap_or_else(|| encode_project(&folder))
+        let names = spellings(&folder);
+        let stored = names.iter().find_map(|name| self.stored(name));
+        stored.unwrap_or_else(|| encode_project(&folder))
+    }
+
+    /// The name of a project as it is on the disk, or `None` when it has no sessions.
+    pub(crate) fn stored(&self, name: &str) -> Option<String> {
+        let find = |ignores_case| {
+            let mut projects = self.sessions.iter().map(|session| &session.project);
+            projects.find(|project| is_name_of(project, name, ignores_case))
+        };
+        find(false).or_else(|| find(IGNORES_CASE)).cloned()
     }
 
     /// Finds the one session whose id begins with `prefix`.
@@ -208,6 +217,25 @@ pub(crate) fn encode_project(path: &str) -> String {
         .collect()
 }
 
+/// Whether folders that only differ in capitals are the same one. Claude Code
+/// then goes on in the old one after a project was renamed that way.
+const IGNORES_CASE: bool = cfg!(any(target_os = "macos", windows));
+/// Claude Code cuts longer names off here, and adds a number made of all of it.
+const LONGEST_NAME: usize = 200;
+
+/// Whether a folder with sessions is the one for an encoded path.
+fn is_name_of(stored: &str, name: &str, ignores_case: bool) -> bool {
+    let is_same =
+        |one: &str, other: &str| one == other || ignores_case && one.eq_ignore_ascii_case(other);
+    if name.len() <= LONGEST_NAME {
+        return is_same(stored, name);
+    }
+    let beginning = stored.get(..LONGEST_NAME);
+    let is_cut = stored.as_bytes().get(LONGEST_NAME) == Some(&b'-');
+    is_same(stored, name)
+        || is_cut && beginning.is_some_and(|beginning| is_same(beginning, &name[..LONGEST_NAME]))
+}
+
 /// Encodes a path in both ways that an accent can be written: in one with its
 /// letter, and as a character of its own. macOS often keeps folders in the second
 /// way, whoever types their name does it in the first, and in an encoded name
@@ -220,12 +248,33 @@ fn spellings(path: &str) -> [String; 2] {
 /// Whether a folder is the one of a project.
 pub(crate) fn is_folder_of(folder: &Path, project: &str) -> bool {
     let folder = folder.to_string_lossy();
-    encode_project(&folder) == project || spellings(&folder).iter().any(|name| name == project)
+    let names = spellings(&folder);
+    names
+        .iter()
+        .any(|name| is_name_of(project, name, IGNORES_CASE))
+        || is_name_of(project, &encode_project(&folder), IGNORES_CASE)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_is_known_by_what_claude_code_makes_of_its_name() {
+        assert!(is_name_of("-work-shop", "-work-shop", false));
+        assert!(!is_name_of("-work-Shop", "-work-shop", false));
+        assert!(is_name_of("-work-Shop", "-work-shop", true));
+        assert!(!is_name_of("-work-shop-2", "-work-shop", true));
+        // A long one is cut, and what comes after that is not known here.
+        let name = format!("-work-{}", "a".repeat(300));
+        assert!(is_name_of(&format!("{}-1x9k2", &name[..200]), &name, false));
+        assert!(!is_name_of(&name[..200], &name, false));
+        assert!(!is_name_of(
+            &format!("{}-1x9k2", &name[..199]),
+            &name,
+            false
+        ));
+    }
 
     #[test]
     fn project_folders_are_named_like_claude_code_names_them() {

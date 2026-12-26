@@ -219,6 +219,35 @@ fn the_project_filter_works_with_and_without_accents() {
 }
 
 #[test]
+fn a_folder_with_a_very_long_name_is_found() {
+    let folders = tempfile::tempdir().unwrap();
+    let folder = fs::canonicalize(folders.path()).unwrap();
+    let folder = folder
+        .join("part-of-a-path".repeat(8))
+        .join("and-another-one".repeat(8));
+    fs::create_dir_all(&folder).unwrap();
+    let cwd = folder.to_str().unwrap();
+    let is_kept = |c: char| c.is_ascii_alphanumeric();
+    let name: String = cwd
+        .chars()
+        .map(|c| if is_kept(c) { c } else { '-' })
+        .collect();
+    let home = Home(tempfile::tempdir().unwrap());
+    let lines = [message(
+        "user",
+        "a1",
+        "2026-12-01T10:00:00.000Z",
+        cwd,
+        "vitrin",
+    )];
+    home.write(&format!("{}-1x9k2", &name[..200]), ALPHA, &lines);
+    let mut command = home.command(&["list", "--project", "."]);
+    let output = command.current_dir(&folder).output().unwrap();
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.starts_with("1 session "), "{out}");
+}
+
+#[test]
 fn a_folder_is_found_however_its_accents_are_stored() {
     // In one with the letter as it is typed, or as a character of its own as macOS
     // often stores it. Claude Code can name its folder after either.
