@@ -15,7 +15,7 @@ use std::io::{self, Write as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
 use serde::Deserialize;
@@ -119,6 +119,8 @@ pub(crate) struct Index<'a> {
     records: HashMap<String, Record>,
     /// Transcripts are looked at in pieces of this many bytes, several at a time.
     piece: u64,
+    /// Whether there are records of sessions that have been deleted.
+    is_outdated: bool,
     /// How many bytes were looked at by this process, and how many when it last saved.
     looked_at: u64,
     saved: u64,
@@ -131,22 +133,23 @@ impl<'a> Index<'a> {
 
     fn open_at(store: &'a Store, file: Option<PathBuf>) -> Self {
         // An index that is missing, damaged or unreadable is simply made again.
-        let records = file
+        let records: HashMap<String, Record> = file
             .as_deref()
             .and_then(|file| decode(&fs::read(file).ok()?))
             .unwrap_or_default();
+        let sessions = keys_of(store);
+        let is_outdated = records
+            .keys()
+            .any(|key| !sessions.contains(session_of(key)));
         Self {
             store,
             file,
             records,
+            is_outdated,
             piece: CHUNK,
             looked_at: 0,
             saved: 0,
         }
-    }
-
-    pub(crate) fn store(&self) -> &'a Store {
-        self.store
     }
 
     /// Calls `visit` on the lines of the given sessions that hold something wanted.
@@ -293,7 +296,8 @@ impl<'a> Index<'a> {
                 self.records.insert(self.key(session), record);
             }
         }
-        if self.looked_at - self.saved >= WORTH_SAVING {
+        if self.is_outdated || self.looked_at - self.saved >= WORTH_SAVING {
+            self.is_outdated = false;
             self.saved = self.looked_at;
             // Without a saved index the next command is slower, and just as right.
             let _ = self.save();
@@ -305,11 +309,7 @@ impl<'a> Index<'a> {
             return Ok(());
         };
         // Sessions that Claude Code has deleted are forgotten here as well.
-        let sessions = &self.store.sessions;
-        let sessions: HashSet<String> = sessions
-            .iter()
-            .map(|session| format!("{}/{}", session.project, session.id))
-            .collect();
+        let sessions = keys_of(self.store);
         self.records
             .retain(|key, _| sessions.contains(session_of(key)));
 
@@ -318,8 +318,12 @@ impl<'a> Index<'a> {
         }
         // Moved into place in one step: whoever reads it meanwhile sees the old one.
         let draft = file.with_extension(format!("{}.tmp", std::process::id()));
-        let written =
-            write_private(&draft, &encode(&self.records)).and_then(|()| fs::rename(&draft, file));
+        let written = private_file()
+            .create(true)
+            .truncate(true)
+            .open(&draft)
+            .and_then(|mut file| file.write_all(&encode(&self.records)))
+            .and_then(|()| fs::rename(&draft, file));
         if written.is_err() {
             let _ = fs::remove_file(&draft);
         }
@@ -340,23 +344,30 @@ impl<'a> Index<'a> {
 
 /// Runs `warm` in a process of its own, unless one is at it already.
 fn warm_in_background(file: &Path) -> io::Result<()> {
-    let mark = file.with_extension(WARMING);
-    let begun = fs::metadata(&mark).and_then(|mark| mark.modified());
-    let age = begun.ok().and_then(|begun| begun.elapsed().ok());
-    if age.is_some_and(|age| age < LONGEST_WARMING) {
-        return Ok(());
-    }
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
-    write_private(&mark, b"")?;
-    let mut warm = Command::new(std::env::current_exe()?);
-    warm.arg("warm")
+    let mark = file.with_extension(WARMING);
+    let begun = fs::metadata(&mark).and_then(|mark| mark.modified());
+    let is_old = |begun: SystemTime| begun.elapsed().is_ok_and(|age| age >= LONGEST_WARMING);
+    if begun.is_ok_and(is_old) {
+        fs::remove_file(&mark)?;
+    }
+    // Of several processes only one can make it.
+    if let Err(error) = private_file().create_new(true).open(&mark) {
+        let is_begun = error.kind() == io::ErrorKind::AlreadyExists;
+        return if is_begun { Ok(()) } else { Err(error) };
+    }
+    let warm = Command::new(std::env::current_exe()?)
+        .arg("warm")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()?;
-    Ok(())
+        .spawn();
+    if warm.is_err() {
+        fs::remove_file(&mark)?;
+    }
+    warm.map(drop)
 }
 
 /// Looks at every transcript, so that the next command finds the index ready.
@@ -369,6 +380,14 @@ pub(crate) fn warm(store: &Store) -> String {
         let _ = fs::remove_file(file.with_extension(WARMING));
     }
     format!("{} transcripts are ready\n", all.len() - unreadable.len())
+}
+
+/// How the records name the sessions there are.
+fn keys_of(store: &Store) -> HashSet<String> {
+    let sessions = store.sessions.iter();
+    sessions
+        .map(|session| format!("{}/{}", session.project, session.id))
+        .collect()
 }
 
 /// The session a transcript belongs to, which for a subagent is the one that started it.
@@ -680,13 +699,13 @@ fn checksum(bytes: &[u8]) -> u64 {
     rest.iter().fold(hash, |hash, &byte| mix(hash, byte.into()))
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// The index names projects, which are nobody else's business.
+fn private_file() -> fs::OpenOptions {
     let mut options = File::options();
-    options.write(true).create(true).truncate(true);
-    // The index names projects, which are nobody else's business.
+    options.write(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(bytes)
+    options
 }
 
 impl Track {
@@ -840,7 +859,6 @@ impl<'a> Reader<'a> {
 #[allow(clippy::unwrap_used, reason = "a failed setup should fail the test")]
 mod tests {
     use std::io::{Seek, SeekFrom};
-    use std::time::{Duration, SystemTime};
 
     use tempfile::TempDir;
 
@@ -1162,6 +1180,26 @@ mod tests {
         );
         fs::remove_file(home.transcript("a")).unwrap();
         assert_eq!(known(&home), ["-work/b.jsonl"]);
+    }
+
+    #[test]
+    fn the_next_command_forgets_a_deleted_session() {
+        let home = Home::new();
+        for name in ["kept", "deleted"] {
+            append(&home.transcript(name), &(lines(1).join("\n") + "\n"));
+        }
+        home.check();
+        let names = |name: &str| {
+            let index = fs::read(home.index_file()).unwrap();
+            String::from_utf8_lossy(&index).contains(name)
+        };
+        assert!(names("kept") && names("deleted"));
+        fs::remove_file(home.transcript("deleted")).unwrap();
+        let store = home.store();
+        let sessions: Vec<&Session> = store.sessions.iter().collect();
+        let mut index = Index::open_at(&store, Some(home.index_file()));
+        index.visit(&sessions, Kinds::USER, read_entry);
+        assert!(names("kept") && !names("deleted"));
     }
 
     #[test]
