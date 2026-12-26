@@ -154,15 +154,15 @@ Run `/plugin configure session-recall@dorukozgen` and set "Recall automatically"
 
 ## Speed
 
-On a laptop with an Intel Core Ultra 5 125U and a real history of 140 sessions (3 GB), as Claude waits for it:
+Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 125U and a real history of 142 sessions (3 GB):
 
-| | Claude Code's own session tools | session-recall |
+| | Claude Code alone | With session-recall |
 |---|---:|---:|
-| Search every session, tool output included | 6.0 s | **0.1 s** |
-| List the sessions | 0.03 s | 0.04 s |
-| Show how the largest session ended | 0.03 s | 0.06 s |
-
-What you notice more is the time until Claude has answered a question about earlier work. In a test with five questions it went down from 12.9 to 6.6 seconds when the plugin began to add what fits by itself. The rest is Claude reading and writing.
+| Answer five questions about earlier work, three times each | 375 s, 9 of 15 right | **114 s, 15 of 15 right** |
+| Answer them once in the desktop app, with its session tools | 82 s | **46 s** |
+| Search every session, tool output included | 3.2 s | **0.1 s** |
+| List the sessions | 0.04 s | 0.05 s |
+| Show how the largest session ended | 0.03 s | 0.07 s |
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
