@@ -1,10 +1,33 @@
 # Benchmarks
 
-Measured on 26 December 2026 with session-recall 0.3.0, on a laptop with an Intel Core Ultra 5 125U (14 threads), 30 GB of memory and Linux. Other programs were running at the time, so small differences mean nothing.
+Measured on 26 December 2026, on a laptop with an Intel Core Ultra 5 125U (14 threads), 30 GB of memory and Linux. Other programs were running at the time, so small differences mean nothing.
+
+## Finding what is meant
+
+Before a question can be answered, the right place has to be found, and that is what version 0.4.0 was made for. From a real history of 138 sessions, exchanges were picked at random: a request and what Claude answered to it. Claude (Sonnet) read each and wrote the question that the same person would ask some weeks later, from memory and in their own words. Some name a thing, some only describe it, some are short and sloppy, and some ask for a figure or a decision. Most are in Turkish. Then the question was asked in a folder that has nothing to do with it:
+
+| 84 questions | 0.3.0 | 0.4.0 |
+|---|---:|---:|
+| The right exchange is shown | 70% | **92%** |
+| It is among the first three | 57% | **68%** |
+| It is the first | 29% | **39%** |
+| The right session is shown | 85% | **96%** |
+| The right exchange is in front of Claude before it starts | 37% | **81%** |
+
+These questions were written when the program was finished, and nothing was changed after that. Another 158 were used to choose its rules, 80 of them at first and the rest to check. They were harder: with 0.3.0 the right exchange was shown for 50% of them and was in front of Claude for 15%, with 0.4.0 it was 73% and 65%.
+
+It is also shown more often when a question is made of words from the message it is about, 120 of each kind, picked at random:
+
+| Four words | 0.3.0 | 0.4.0 |
+|---|---:|---:|
+| as they are in the message | 96% | 98% |
+| without their endings | 96% | 98% |
+| two from the request and two from the answer | 74% | **89%** |
+| two of them with other endings | 83% | **92%** |
 
 ## Answering a question
 
-This is what counts, and what version 0.3.0 was made for. Claude (Sonnet) was asked five questions about earlier work, each three times in a session of its own, in auto mode and with a real history of 142 sessions. The two versions were measured an hour and a half apart. No session could see the answer of another.
+This is what counts in the end, and what version 0.3.0 was made for. Claude (Sonnet) was asked five questions about earlier work, each three times in a session of its own, in auto mode and with a real history of 142 sessions. The two versions were measured an hour and a half apart. No session could see the answer of another.
 
 | Question | 0.2.1 | | 0.3.0 | |
 |---|---:|---:|---:|---:|
@@ -107,23 +130,25 @@ cargo bench -- --mine redirect rule   # your own history, searched for these wor
 
 Every command is started as a program of its own, as Claude does it, and runs once to warm up and nine times for the table. What it prints is checked against what is known to be in the made-up history. With `--mine`, only times are printed and nothing from your sessions.
 
-Median times. The real history has 141 sessions, and 1.6 GB of transcripts of subagents on top of its 3 GB, which only `files` reads.
+Median times with version 0.4.0. The real history has 141 sessions, and 1.6 GB of transcripts of subagents on top of its 3 GB, which only `files` reads. In brackets is what 0.3.0 took for it, measured on the same day while the computer was busier.
 
 | Command | Made up, 1 GB | Made up, 3 GB | Real, 3 GB |
 |---|---:|---:|---:|
-| The very first `search` | 406 ms | 1370 ms | 1585 ms |
-| `search` | 17 ms | 31 ms | 24 ms |
-| `search --tools` | 158 ms | 476 ms | 154 ms |
-| `search --project`, one session | 11 ms | 14 ms |  |
-| `recall` | 20 ms | 46 ms | 45 ms |
-| `list` | 52 ms | 90 ms | 28 ms |
-| `list <name>` | 54 ms | 74 ms |  |
-| `read`, end of a session | 33 ms | 35 ms | 29 ms |
-| `read`, around a match in the largest | 15 ms | 25 ms |  |
-| `files`, largest session | 19 ms | 44 ms |  |
-| `files`, every session | 30 ms | 65 ms | 82 ms |
-| A message that points to earlier work | 22 ms | 41 ms | 25 ms |
-| Any other message | 6 ms | 7 ms | 5 ms |
+| The very first `search` | 240 ms | 2030 ms | 1300 ms (1585) |
+| `search` | 8 ms | 13 ms | 18 ms (24) |
+| `search --tools` | 106 ms | 343 ms | 112 ms (154) |
+| `search --project`, one session | 5 ms | 8 ms |  |
+| `recall` | 10 ms | 19 ms | 20 ms (45) |
+| `list` | 7 ms | 8 ms | 12 ms (28) |
+| `list <name>` | 6 ms | 9 ms |  |
+| `read`, end of a session | 4 ms | 5 ms | 4 ms (29) |
+| `read`, around a match in the largest | 7 ms | 13 ms |  |
+| `files`, largest session | 12 ms | 26 ms |  |
+| `files`, every session | 19 ms | 50 ms | 78 ms (82) |
+| A message that points to earlier work | 13 ms | 23 ms | 21 ms (25) |
+| Any other message | 5 ms | 5 ms | 5 ms (5) |
+
+By turns with 0.3.0, so that both had the same conditions, the end of a session of 1.5 GB took 6.6 ms and not 47, that of one of 51 MB 6.2 ms and not 36, and `recall` 21 ms and not 29. `search` was as fast as before.
 
 The first search looks at every line and builds the index. It was measured three times, each without an index and without a run to warm up. After that, only what is new is looked at. When there is more than 500 MB of that, a message does not wait for it: it is looked at in the background, and that message gets nothing.
 
@@ -143,8 +168,9 @@ These times are with the files in the system's cache. With none of them there, a
 
 ## What this does not show
 
-- It was measured by the author of session-recall, on one computer.
-- There are only five questions, and all of them clearly point to earlier work. When a message does not, Claude has to open the skill first, which takes it 2 to 3 seconds more.
+- It was measured by the author of session-recall, on one computer and with one person's history.
+- The questions for finding something were written by Claude, who had the exchange in front of it. People remember less, and mix things up.
+- There are only five questions that were answered in full, and all of them clearly point to earlier work. When a message does not, Claude has to open the skill first, which takes it 2 to 3 seconds more.
 - The time of an answer depends on how busy Anthropic's servers are. The runs with and without the plugin took turns, so that this affects both, but three runs of a question are few.
 - Claude Code's tools do things this program cannot, such as showing which sessions are running and sending them a message.
 - ARM, macOS and Windows have not been measured.
