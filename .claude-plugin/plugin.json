@@ -1,6 +1,6 @@
 {
   "name": "session-recall",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Lets Claude search and read your past Claude Code sessions, so what you worked out in one session is there in the next.",
   "author": {
     "name": "Doruk Özgen",
