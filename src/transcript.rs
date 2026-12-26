@@ -3,7 +3,13 @@
 //! The format is internal to Claude Code and changes between versions, so a
 //! line that does not look as expected is passed over, never an error.
 
+use std::borrow::Cow;
+use std::fmt;
+use std::marker::PhantomData;
+
+use memchr::memmem;
 use serde::Deserialize;
+use serde::de::{Deserializer, SeqAccess, Visitor};
 use sonic_rs::LazyValue;
 
 use crate::redact::clean;
@@ -88,8 +94,8 @@ impl Title {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Row<'a> {
-    #[serde(rename = "type")]
-    kind: String,
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
     uuid: Option<String>,
     timestamp: Option<String>,
     cwd: Option<String>,
@@ -107,19 +113,109 @@ struct Row<'a> {
 #[derive(Deserialize)]
 struct Body<'a> {
     #[serde(borrow)]
-    content: LazyValue<'a>,
+    content: Content<'a>,
+}
+
+/// What a message or a tool result says: a string, or a list of blocks.
+enum Content<'a> {
+    Text(String),
+    Blocks(Vec<Block<'a>>),
 }
 
 #[derive(Deserialize)]
 struct Block<'a> {
-    #[serde(rename = "type")]
-    kind: String,
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
     text: Option<String>,
     name: Option<String>,
+    // These can be long and are only read when they are asked for.
     #[serde(borrow)]
     input: Option<LazyValue<'a>>,
     #[serde(borrow)]
     content: Option<LazyValue<'a>>,
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for Content<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StringOrBlocks<'a>(PhantomData<&'a ()>);
+
+        impl<'de: 'a, 'a> Visitor<'de> for StringOrBlocks<'a> {
+            type Value = Content<'a>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a string or a list of blocks")
+            }
+
+            fn visit_str<E>(self, text: &str) -> Result<Self::Value, E> {
+                Ok(Content::Text(text.to_owned()))
+            }
+
+            fn visit_string<E>(self, text: String) -> Result<Self::Value, E> {
+                Ok(Content::Text(text))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Self::Value, A::Error> {
+                let mut blocks = Vec::new();
+                while let Some(block) = list.next_element()? {
+                    blocks.push(block);
+                }
+                Ok(Content::Blocks(blocks))
+            }
+        }
+
+        deserializer.deserialize_any(StringOrBlocks(PhantomData))
+    }
+}
+
+impl Content<'_> {
+    /// The text, or `None` when there is nothing but white space.
+    fn into_text(self) -> Option<String> {
+        let text = match self {
+            Self::Text(text) => text,
+            Self::Blocks(blocks) => {
+                let texts = blocks.into_iter().filter(|block| block.kind == "text");
+                let texts: Vec<String> = texts.filter_map(|block| block.text).collect();
+                texts.join("\n\n")
+            }
+        };
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// The tool calls and tool results.
+    fn tool_text(&self) -> Option<String> {
+        let Self::Blocks(blocks) = self else {
+            return None;
+        };
+        let parts: Vec<String> = blocks.iter().filter_map(Block::tool_text).collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+
+    fn has_text(&self) -> bool {
+        let is_text = |text: &str| !text.trim().is_empty();
+        match self {
+            Self::Text(text) => is_text(text),
+            Self::Blocks(blocks) => blocks
+                .iter()
+                .any(|block| block.kind == "text" && block.text.as_deref().is_some_and(is_text)),
+        }
+    }
+}
+
+impl Block<'_> {
+    fn tool_text(&self) -> Option<String> {
+        match self.kind.as_ref() {
+            "tool_use" => {
+                let name = self.name.as_deref().unwrap_or("tool");
+                let input = self.input.as_ref().map_or("", LazyValue::as_raw_str);
+                Some(format!("{name} {input}"))
+            }
+            "tool_result" => {
+                let content = self.content.as_ref()?.as_raw_str();
+                sonic_rs::from_str::<Content<'_>>(content).ok()?.into_text()
+            }
+            _ => None,
+        }
+    }
 }
 
 /// A message typed while Claude was working is stored as an attachment.
@@ -131,7 +227,12 @@ struct Queued<'a> {
     command_mode: Option<String>,
     is_meta: Option<bool>,
     #[serde(borrow)]
-    prompt: Option<LazyValue<'a>>,
+    prompt: Option<Content<'a>>,
+}
+
+/// Tells cheaply which lines can hold a title. They are short.
+pub(crate) fn may_hold_title(line: &[u8]) -> bool {
+    memmem::find(&line[..line.len().min(4096)], b"-title\"").is_some()
 }
 
 /// Reads one line of a transcript.
@@ -141,18 +242,21 @@ pub(crate) fn parse_line(line: &[u8], include: Include) -> Option<Entry> {
         let text = text.clone().filter(|text| !text.trim().is_empty())?;
         Some(Entry::Title { text, is_custom })
     };
-    let (speaker, text) = match row.kind.as_str() {
+    let (speaker, text) = match row.kind.as_ref() {
         "custom-title" => return title(&row.custom_title, true),
         "ai-title" => return title(&row.ai_title, false),
         _ if row.is_meta == Some(true) || row.is_sidechain == Some(true) => return None,
         "user" if row.is_compact_summary == Some(true) => {
-            let text = include
-                .summaries
-                .then(|| spoken_text(row.message.as_ref()?))?;
-            (Speaker::Summary, text?)
+            if !include.summaries {
+                return None;
+            }
+            let summary = content_of(row.message.as_ref()?)?;
+            (Speaker::Summary, summary.into_text()?)
         }
-        "user" => user_message(row.message.as_ref()?, include)?,
-        "assistant" => claude_message(row.message.as_ref()?, include)?,
+        "user" | "assistant" => {
+            let content = content_of(row.message.as_ref()?)?;
+            said(content, row.kind == "user", include)?
+        }
         "attachment" => (Speaker::User, queued_text(row.attachment.as_ref()?)?),
         _ => return None,
     };
@@ -165,18 +269,29 @@ pub(crate) fn parse_line(line: &[u8], include: Include) -> Option<Entry> {
     }))
 }
 
-fn user_message(message: &LazyValue<'_>, include: Include) -> Option<(Speaker, String)> {
-    if let Some(text) = spoken_text(message).as_deref().and_then(typed_text) {
-        return Some((Speaker::User, text));
-    }
-    Some((Speaker::Tool, include.tools.then(|| tool_text(message))??))
+fn content_of<'a>(message: &'a LazyValue<'_>) -> Option<Content<'a>> {
+    let body: Body<'a> = sonic_rs::from_str(message.as_raw_str()).ok()?;
+    Some(body.content)
 }
 
-fn claude_message(message: &LazyValue<'_>, include: Include) -> Option<(Speaker, String)> {
-    if let Some(text) = spoken_text(message) {
-        return Some((Speaker::Claude, text));
+/// Reads what someone said, or else what a tool was told or answered.
+fn said(content: Content<'_>, is_user: bool, include: Include) -> Option<(Speaker, String)> {
+    // Taken first, because the text takes the content apart.
+    let tool_text = if include.tools && (is_user || !content.has_text()) {
+        content.tool_text()
+    } else {
+        None
+    };
+    let text = content.into_text();
+    let (speaker, text) = if is_user {
+        (Speaker::User, text.as_deref().and_then(typed_text))
+    } else {
+        (Speaker::Claude, text)
+    };
+    match text {
+        Some(text) => Some((speaker, text)),
+        None => Some((Speaker::Tool, tool_text?)),
     }
-    Some((Speaker::Tool, include.tools.then(|| tool_text(message))??))
 }
 
 fn queued_text(attachment: &LazyValue<'_>) -> Option<String> {
@@ -187,49 +302,7 @@ fn queued_text(attachment: &LazyValue<'_>) -> Option<String> {
     if !is_typed {
         return None;
     }
-    typed_text(&plain_text(&queued.prompt?)?)
-}
-
-fn spoken_text(message: &LazyValue<'_>) -> Option<String> {
-    let body: Body<'_> = sonic_rs::from_str(message.as_raw_str()).ok()?;
-    plain_text(&body.content)
-}
-
-/// Joins the text of a value that is either a string or a list of blocks.
-fn plain_text(content: &LazyValue<'_>) -> Option<String> {
-    let raw = content.as_raw_str();
-    let text = if raw.starts_with('"') {
-        sonic_rs::from_str(raw).ok()?
-    } else {
-        let blocks: Vec<Block<'_>> = sonic_rs::from_str(raw).ok()?;
-        let texts: Vec<String> = blocks
-            .into_iter()
-            .filter(|block| block.kind == "text")
-            .filter_map(|block| block.text)
-            .collect();
-        texts.join("\n\n")
-    };
-    (!text.trim().is_empty()).then_some(text)
-}
-
-fn tool_text(message: &LazyValue<'_>) -> Option<String> {
-    let body: Body<'_> = sonic_rs::from_str(message.as_raw_str()).ok()?;
-    let blocks: Vec<Block<'_>> = sonic_rs::from_str(body.content.as_raw_str()).ok()?;
-    let parts: Vec<String> = blocks
-        .iter()
-        .filter_map(|block| match block.kind.as_str() {
-            "tool_use" => {
-                let input = block.input.as_ref().map_or("", LazyValue::as_raw_str);
-                Some(format!(
-                    "{} {input}",
-                    block.name.as_deref().unwrap_or("tool")
-                ))
-            }
-            "tool_result" => plain_text(block.content.as_ref()?),
-            _ => None,
-        })
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("\n\n"))
+    typed_text(&queued.prompt?.into_text()?)
 }
 
 /// Blocks that Claude Code adds to a user message on its own.
@@ -248,7 +321,7 @@ const INJECTED: [&str; 11] = [
 ];
 
 /// Keeps what the user typed, or returns `None` when they typed nothing.
-fn typed_text(text: &str) -> Option<String> {
+pub(crate) fn typed_text(text: &str) -> Option<String> {
     if let Some(name) = tag_content(text, "command-name") {
         let arguments = tag_content(text, "command-args").unwrap_or_default();
         return Some(
@@ -257,12 +330,7 @@ fn typed_text(text: &str) -> Option<String> {
                 .to_owned(),
         );
     }
-    let mut text = text.to_owned();
-    for tag in INJECTED {
-        while let Some((start, end)) = tag_span(&text, tag) {
-            text.replace_range(start..end, "");
-        }
-    }
+    let text = without_injected(text);
     let text = text.trim();
     let is_typed = !text.is_empty() && !text.starts_with("[Request interrupted by user");
     is_typed.then(|| text.to_owned())
@@ -274,16 +342,43 @@ fn tag_content<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     Some(&text[start..start + end])
 }
 
-/// Finds `<tag ...>...</tag ...>`; either end may carry attributes.
-fn tag_span(text: &str, tag: &str) -> Option<(usize, usize)> {
-    let open = format!("<{tag}");
-    let start = text
-        .match_indices(&open)
-        .map(|(at, _)| at)
-        .find(|at| text[at + open.len()..].starts_with(['>', ' ']))?;
-    let close = start + text[start..].find(&format!("</{tag}"))?;
-    let end = close + text[close..].find('>')? + 1;
-    Some((start, end))
+/// Takes out the blocks that Claude Code added, in one pass.
+fn without_injected(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    // Once a block does not end, no later one of its kind does.
+    let mut endless = [false; INJECTED.len()];
+    while let Some(at) = rest.find('<') {
+        let (before, block) = rest.split_at(at);
+        kept.push_str(before);
+        let mut tags = INJECTED.iter().zip(&mut endless);
+        let end = tags.find_map(|(tag, is_endless)| {
+            if *is_endless || !begins_block(block, tag) {
+                return None;
+            }
+            let end = block_end(block, tag);
+            *is_endless = end.is_none();
+            end
+        });
+        if end.is_none() {
+            kept.push('<');
+        }
+        rest = &block[end.unwrap_or(1)..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// Tells whether text begins with `<tag>` or `<tag ...>`.
+fn begins_block(text: &str, tag: &str) -> bool {
+    let after = text[1..].strip_prefix(tag);
+    after.is_some_and(|after| after.starts_with(['>', ' ']))
+}
+
+/// Finds where a block ends, whose closing tag may carry attributes as well.
+fn block_end(block: &str, tag: &str) -> Option<usize> {
+    let close = block.find(&format!("</{tag}"))?;
+    Some(close + block[close..].find('>')? + 1)
 }
 
 #[cfg(test)]
@@ -307,6 +402,31 @@ mod tests {
             Entry::Message(message) => Some((message.speaker, message.text)),
             Entry::Title { .. } => None,
         }
+    }
+
+    #[test]
+    fn injected_blocks_are_taken_out_however_many_there_are() {
+        let block = "<system-reminder>not typed</system-reminder>";
+        let typed = |text: &str| typed_text(text).unwrap_or_default();
+        assert_eq!(
+            typed(&format!("a {block}b <b> 1 < 2{block}")),
+            "a b <b> 1 < 2"
+        );
+        assert_eq!(
+            typed("<agent-message from=\"x\">no</agent-message id=\"1\"> yes"),
+            "yes"
+        );
+        assert_eq!(
+            typed("<system-reminder>it never ends"),
+            "<system-reminder>it never ends"
+        );
+        assert_eq!(
+            typed("<system-reminders>typed</system-reminders>").len(),
+            42
+        );
+        // Megabytes of them have to take no time worth mentioning.
+        assert_eq!(typed(&format!("{}end", block.repeat(100_000))), "end");
+        assert!(typed(&"<system-reminder>".repeat(200_000)).starts_with('<'));
     }
 
     #[test]

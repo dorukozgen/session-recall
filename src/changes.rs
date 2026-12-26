@@ -4,9 +4,11 @@
 //! and for a shell command the files that differ after it ran.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use memchr::memmem;
 use serde::Deserialize;
+use serde::de::{Deserializer, Visitor};
 use sonic_rs::LazyValue;
 
 /// What happened to a file.
@@ -73,15 +75,17 @@ struct NotebookEdit {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Shell {
-    bash_edit_diff: ShellDiff,
+struct Shell<'a> {
+    #[serde(borrow)]
+    bash_edit_diff: ShellDiff<'a>,
 }
 
 /// `files` holds at most a few files; the other lists are complete.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct ShellDiff {
-    files: Vec<ShellFile>,
+struct ShellDiff<'a> {
+    #[serde(borrow)]
+    files: Vec<ShellFile<'a>>,
     changed_files: Vec<String>,
     /// In the order of `changed_files`, and empty for a file that is not text.
     changed_lines: Vec<Option<Lines>>,
@@ -91,18 +95,43 @@ struct ShellDiff {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ShellFile {
+struct ShellFile<'a> {
     file_path: String,
     created: Option<bool>,
     deleted: Option<bool>,
-    #[serde(default)]
-    hunks: Vec<Hunk>,
+    /// Only read when there are no line counts.
+    #[serde(borrow)]
+    hunks: Option<LazyValue<'a>>,
 }
 
 #[derive(Deserialize)]
 struct Hunk {
     #[serde(default)]
-    lines: Vec<String>,
+    lines: Vec<Sign>,
+}
+
+/// The first character of a line in a patch, which is all that is needed of it.
+#[derive(PartialEq, Eq)]
+struct Sign(Option<u8>);
+
+impl<'de> Deserialize<'de> for Sign {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FirstByte;
+
+        impl Visitor<'_> for FirstByte {
+            type Value = Sign;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a line of a patch")
+            }
+
+            fn visit_str<E>(self, line: &str) -> Result<Sign, E> {
+                Ok(Sign(line.bytes().next()))
+            }
+        }
+
+        deserializer.deserialize_str(FirstByte)
+    }
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -114,30 +143,30 @@ struct Lines {
 /// Reads the files changed by the tool call whose result is on this line.
 pub(crate) fn parse_changes(line: &[u8]) -> Option<ChangeSet> {
     // Most results changed nothing; this tells them apart without parsing.
-    let marks: [&[u8]; 3] = [
-        b"\"bashEditDiff\":{",
-        b"\"structuredPatch\":[",
-        b"\"notebook_path\":",
-    ];
-    if !marks.iter().any(|mark| memmem::find(line, mark).is_some()) {
-        return None;
-    }
-    let row: Row<'_> = sonic_rs::from_slice(line).ok()?;
-    let result = row.tool_use_result.as_raw_str();
-    let files = if let Ok(shell) = sonic_rs::from_str::<Shell>(result) {
-        shell_changes(&shell.bash_edit_diff)
-    } else if let Ok(edit) = sonic_rs::from_str::<Edit<'_>>(result) {
-        vec![edit_change(edit)]
+    let holds = |mark: &[u8]| memmem::find(line, mark).is_some();
+    let read: fn(&str) -> Option<Vec<Change>> = if holds(b"\"bashEditDiff\":{") {
+        |result| {
+            let shell: Shell<'_> = sonic_rs::from_str(result).ok()?;
+            Some(shell_changes(&shell.bash_edit_diff))
+        }
+    } else if holds(b"\"structuredPatch\":[") {
+        |result| Some(vec![edit_change(sonic_rs::from_str(result).ok()?)])
+    } else if holds(b"\"notebook_path\":") {
+        |result| {
+            let edit: NotebookEdit = sonic_rs::from_str(result).ok()?;
+            Some(vec![Change {
+                path: edit.notebook_path,
+                kind: Kind::Edited,
+                added: 0,
+                removed: 0,
+            }])
+        }
     } else {
-        let edit: NotebookEdit = sonic_rs::from_str(result).ok()?;
-        vec![Change {
-            path: edit.notebook_path,
-            kind: Kind::Edited,
-            added: 0,
-            removed: 0,
-        }]
+        return None;
     };
-    (!files.is_empty()).then_some(ChangeSet {
+    let row: Row<'_> = sonic_rs::from_slice(line).ok()?;
+    let files = read(row.tool_use_result.as_raw_str()).filter(|files| !files.is_empty())?;
+    Some(ChangeSet {
         id: row.uuid,
         time: row.timestamp,
         cwd: row.cwd,
@@ -167,8 +196,8 @@ fn edit_change(edit: Edit<'_>) -> Change {
     }
 }
 
-fn shell_changes(diff: &ShellDiff) -> Vec<Change> {
-    let detailed: HashMap<&str, &ShellFile> = diff
+fn shell_changes(diff: &ShellDiff<'_>) -> Vec<Change> {
+    let detailed: HashMap<&str, &ShellFile<'_>> = diff
         .files
         .iter()
         .map(|file| (file.file_path.as_str(), file))
@@ -200,7 +229,10 @@ fn shell_changes(diff: &ShellDiff) -> Vec<Change> {
         let lines = counted
             .get(path.as_str())
             .copied()
-            .or_else(|| file.map(|file| count_lines(&file.hunks)))
+            .or_else(|| {
+                let hunks = file?.hunks.as_ref()?.as_raw_str();
+                Some(count_lines(&sonic_rs::from_str::<Vec<Hunk>>(hunks).ok()?))
+            })
             .unwrap_or(Lines {
                 added: 0,
                 removed: 0,
@@ -224,12 +256,12 @@ fn count_lines(hunks: &[Hunk]) -> Lines {
         hunks
             .iter()
             .flat_map(|hunk| &hunk.lines)
-            .filter(|line| line.starts_with(sign))
+            .filter(|line| line.0 == Some(sign))
             .count() as u64
     };
     Lines {
-        added: count('+'),
-        removed: count('-'),
+        added: count(b'+'),
+        removed: count(b'-'),
     }
 }
 

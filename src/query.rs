@@ -1,5 +1,8 @@
 //! Matching that ignores case and accents.
 
+use std::cell::RefCell;
+use std::sync::LazyLock;
+
 use memchr::memmem;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
@@ -43,6 +46,21 @@ impl Query {
             .collect();
         let phrase = words.join(" ");
         (!words.is_empty()).then_some(Self { words, phrase })
+    }
+
+    /// Tells whether a line of JSON is worth parsing. Says no only when it cannot match.
+    pub(crate) fn may_match(&self, line: &[u8]) -> bool {
+        may_hold(line, |folded| {
+            let is_there = |word: &String| memmem::find(folded, word.as_bytes()).is_some();
+            // JSON writes the first two differently, and can do so with a slash.
+            let is_changed = |word: &String| {
+                word.contains(['"', '\\'])
+                    || (word.contains('/') && memmem::find(folded, br"\/").is_some())
+            };
+            self.words
+                .iter()
+                .all(|word| is_changed(word) || is_there(word))
+        })
     }
 
     /// Matches when every word of the query begins a word of the text.
@@ -104,7 +122,7 @@ fn tightest_span(places: &[(usize, usize)], words: usize) -> (usize, usize) {
     best
 }
 
-fn word_starts<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
+pub(crate) fn word_starts<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
     memmem::find_iter(text.as_bytes(), word).filter(|&at| {
         !text[..at]
             .chars()
@@ -113,22 +131,96 @@ fn word_starts<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> 
     })
 }
 
+/// Tells whether a line of JSON is worth parsing to look for words in its strings.
+///
+/// Says no only when they cannot be there. This takes a fraction of the time
+/// that parsing takes, and most lines hold nothing that is looked for.
+pub(crate) fn may_hold(line: &[u8], has_words: impl FnOnce(&[u8]) -> bool) -> bool {
+    thread_local! {
+        static FOLDED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    }
+    let Ok(text) = std::str::from_utf8(line) else {
+        return true;
+    };
+    // In JSON a letter can be written as a number, which nothing here would recognise.
+    // Claude Code only does that to control characters.
+    let mut escapes = memmem::find_iter(line, br"\u");
+    let is_letter = |at: usize| !matches!(line.get(at + 2..at + 5), Some(b"000" | b"001"));
+    if escapes.any(is_letter) {
+        return true;
+    }
+    FOLDED.with_borrow_mut(|folded| {
+        folded.clear();
+        fold_into(text, folded);
+        has_words(folded)
+    })
+}
+
 /// Lowercases text and drops accents, so "Dönüşüm" and "donusum" are equal.
 pub(crate) fn fold(text: &str) -> String {
-    let mut folded = String::with_capacity(text.len());
-    for c in text.chars() {
-        fold_char(c, |c| folded.push(c));
+    let mut folded = Vec::with_capacity(text.len());
+    fold_into(text, &mut folded);
+    String::from_utf8(folded).expect("whole characters were written")
+}
+
+fn fold_into(text: &str, folded: &mut Vec<u8>) {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        // Most text is ASCII, which the compiler folds many bytes at a time.
+        let plain = &bytes[at..at + ascii_length(&bytes[at..])];
+        folded.extend(plain.iter().map(|&byte| fold_ascii(byte)));
+        at += plain.len();
+        if let Some(c) = text[at..].chars().next() {
+            match LATIN.get((c as usize).wrapping_sub(FIRST_LATIN)) {
+                Some(letter) => folded.extend_from_slice(letter.as_bytes()),
+                None => fold_char(c, |c| {
+                    folded.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                }),
+            }
+            at += c.len_utf8();
+        }
     }
-    folded
+}
+
+const FIRST_LATIN: usize = 0x80;
+
+/// The letters with accents of most European languages, folded once for all.
+/// They are in every line of a text in Turkish, say, and folding takes a while.
+static LATIN: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let letters = '\u{80}'..='\u{24f}';
+    let fold = |c| {
+        let mut folded = String::new();
+        fold_char(c, |c| folded.push(c));
+        folded
+    };
+    letters.map(fold).collect()
+});
+
+/// How many bytes at the start are ASCII.
+fn ascii_length(bytes: &[u8]) -> usize {
+    let (blocks, _) = bytes.as_chunks::<32>();
+    let length = 32 * blocks.iter().take_while(|block| block.is_ascii()).count();
+    length
+        + bytes[length..]
+            .iter()
+            .take_while(|byte| byte.is_ascii())
+            .count()
+}
+
+fn fold_ascii(byte: u8) -> u8 {
+    if byte.is_ascii_whitespace() {
+        b' '
+    } else {
+        byte.to_ascii_lowercase()
+    }
 }
 
 fn fold_char(c: char, mut push: impl FnMut(char)) {
-    if c.is_ascii() {
-        push(if c.is_ascii_whitespace() {
-            ' '
-        } else {
-            c.to_ascii_lowercase()
-        });
+    if let Ok(byte) = u8::try_from(c)
+        && byte.is_ascii()
+    {
+        push(fold_ascii(byte).into());
         return;
     }
     for c in c.to_lowercase().nfd().filter(|&c| !is_combining_mark(c)) {
@@ -137,7 +229,7 @@ fn fold_char(c: char, mut push: impl FnMut(char)) {
 }
 
 /// Maps a byte offset in folded text back to the text it came from.
-fn original_offset(text: &str, folded_offset: usize) -> usize {
+pub(crate) fn original_offset(text: &str, folded_offset: usize) -> usize {
     let mut folded_len = 0;
     for (at, c) in text.char_indices() {
         if folded_len >= folded_offset {
@@ -151,6 +243,8 @@ fn original_offset(text: &str, folded_offset: usize) -> usize {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "a failed setup should fail the test")]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
 
     fn find(query: &str, text: &str) -> Option<Match> {
@@ -163,6 +257,82 @@ mod tests {
         assert!(find("DÖNÜŞÜM", "donusum").is_some());
         assert!(find("istanbul", "İSTANBUL").is_some());
         assert!(find("ışık", "ISIK").is_some());
+    }
+
+    #[test]
+    fn folding_many_bytes_at_a_time_changes_nothing() {
+        let slowly = |text: &str| {
+            let mut folded = String::new();
+            text.chars().for_each(|c| fold_char(c, |c| folded.push(c)));
+            folded
+        };
+        let samples = [
+            "Plain ASCII\t\r\n\u{c}\u{b}\0~",
+            "İĞÜŞÖÇ ıiIİ ğüşöç",
+            "ﬁ ß Å 한국 🦓 e\u{301}",
+            "└── a",
+        ];
+        for c in ('\0'..='\u{2fff}').chain('\u{fb00}'..='\u{fb06}') {
+            assert_eq!(fold(&c.to_string()), slowly(&c.to_string()), "{c:?}");
+        }
+        for before in 0..70 {
+            for sample in samples {
+                let text = format!(
+                    "{}{sample}{}{sample}",
+                    "Ab ".repeat(before),
+                    "x".repeat(before)
+                );
+                assert_eq!(fold(&text), slowly(&text));
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_that_could_match_is_never_ruled_out() {
+        let texts = [
+            "Dönüşüm planı",
+            "a \"quoted\" plan",
+            r"C:\Users\plan",
+            "tab\tplan\nnext",
+            "\u{1b}[31mplan\u{1b}[0m",
+            "İSTANBUL ıhlamur",
+            "🦓plan",
+        ];
+        let queries = [
+            "donusum",
+            "plan",
+            "quoted",
+            r"c:\users",
+            "istanbul",
+            "ihlamur",
+            "next plan",
+            "\"quoted\" plan",
+            "zebra",
+        ];
+        for text in texts {
+            let line = sonic_rs::to_string(&[text]).unwrap();
+            // The same with every letter written as a number, which is also valid JSON.
+            let mut numbers = String::new();
+            for unit in text.encode_utf16() {
+                write!(numbers, "\\u{unit:04x}").unwrap();
+            }
+            for query in queries {
+                let query = Query::parse(query).unwrap();
+                if query.find(text).is_some() {
+                    assert!(query.may_match(line.as_bytes()), "{query:?} in {line}");
+                    assert!(query.may_match(format!("[\"{numbers}\"]").as_bytes()));
+                }
+            }
+        }
+        let zebra = Query::parse("zebra").unwrap();
+        assert!(!zebra.may_match(br#"["nothing of the kind \n \u001b[0m"]"#));
+        assert!(
+            zebra.may_match(b"\xff"),
+            "not text, so the parser has to decide"
+        );
+        let path = Query::parse("src/main.rs").unwrap();
+        assert!(path.may_match(br#"["src\/main.rs"]"#));
+        assert!(!path.may_match(br#"["src and main.rs"]"#));
     }
 
     #[test]
