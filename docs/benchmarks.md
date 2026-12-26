@@ -8,13 +8,13 @@ Before a question can be answered, the right place has to be found, and that is 
 
 | 84 questions | 0.3.0 | 0.4.0 |
 |---|---:|---:|
-| The right exchange is shown | 70% | **92%** |
-| It is among the first three | 57% | **69%** |
-| It is the first | 29% | **39%** |
-| The right session is shown | 85% | **96%** |
-| The right exchange is in front of Claude before it starts | 37% | **80%** |
+| The right exchange is shown | 70% | **94%** |
+| It is among the first three | 57% | **71%** |
+| It is the first | 29% | **40%** |
+| The right session is shown | 85% | **99%** |
+| The right exchange is in front of Claude before it starts | 37% | **85%** |
 
-These questions were written after the rules had been chosen, and nothing was changed because of them. Another 158 were used to choose the rules, 80 of them at first and the rest to check. They were harder: with 0.3.0 the right exchange was shown for 50% of them and was in front of Claude for 15%, with 0.4.0 it was 73% and 65%.
+These questions were written after the rules had been chosen, and nothing was changed because of them. Another 158 were used to choose the rules, 80 of them at first and the rest to check. They were harder: with 0.3.0 the right exchange was shown for 50% of them and was in front of Claude for 15%, with 0.4.0 it was 72% and 62%.
 
 The real Claude (Sonnet) was then asked twelve of the 84, those with an answer that can be checked, once in a session of its own with the plugin and once without:
 
@@ -31,15 +31,15 @@ A question made of words from the message it is about finds it more often as wel
 | | 0.3.0 | | 0.4.0 | |
 |---|---:|---:|---:|---:|
 | **Messages in any language**, mostly Turkish, 120 of each kind | first | shown | first | shown |
-| words as they are in the message | 85% | 96% | **92%** | 98% |
-| without their endings | 74% | 96% | **85%** | 97% |
-| two from the request and two from the answer | 38% | 74% | **63%** | **88%** |
-| two of them with other endings | 70% | 83% | **74%** | **90%** |
+| words as they are in the message | 85% | 96% | **91%** | 96% |
+| without their endings | 74% | 96% | **83%** | 96% |
+| two from the request and two from the answer | 38% | 74% | **61%** | **86%** |
+| two of them with other endings | 70% | 83% | 72% | **88%** |
 | **English messages**, 100 of each kind | | | | |
-| words as they are in the message | 89% | 97% | 92% | 97% |
+| words as they are in the message | 89% | 97% | 91% | 96% |
 | without their endings | 91% | 100% | **98%** | 99% |
-| two from the request and two from the answer | 60% | 90% | **85%** | 92% |
-| two of them with other endings | 80% | 95% | **88%** | 97% |
+| two from the request and two from the answer | 60% | 90% | **84%** | 91% |
+| two of them with other endings | 80% | 95% | **89%** | 98% |
 
 ## Answering a question
 
