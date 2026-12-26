@@ -118,17 +118,17 @@ All answers were right, apart from the file that is missing in the first one. Th
 
 ### Operation by operation
 
-Both were called by turns, one call at a time, for three rounds. The times are from the log and run from the call to the result, so they are what Claude waits for. Medians, with the fastest and the slowest.
+Both were called by turns, one call at a time. The times are from the log and run from the call to the result, so they are what Claude waits for. Medians, with the fastest and the slowest.
 
-| In a new session of the app, with 0.4.0 | The app's tools | session-recall |
+| In a session of the app | The app's tools | session-recall |
 |---|---:|---:|
 | Search for two words, three such searches | 6.72 s (1.54-8.68) | **0.36 s** (0.08-0.40) |
-| List 5 sessions | 42 ms (41-43) | 45 ms (39-52) |
+| List 5 sessions | 41 ms (35-54), 4.3 KB | **38 ms** (33-50), 0.8 KB |
 | Show how a session ended, 51 MB | 115 ms (26-224) | 39 ms (39-82) |
 | the same, 1.5 GB | 39 ms (29-46) | 37 ms (36-41) |
-| A command that does nothing | | 32 ms (32-39) |
+| A command that does nothing | | 33 ms (28-36) |
 
-With 0.3.0 the app was a little faster at listing a few sessions, at showing how most of them ended and at showing what was said earlier. Now nearly all of the time is what running any command costs Claude.
+Ten rounds with 0.5.0 for the list and the command that does nothing, three with 0.4.0 for the rest. Before 0.5.0 the app was a little faster at listing a few sessions: 42 ms, and 45 with 0.4.0. Now nearly all of the time is what running any command costs Claude. The [next section](#which-sessions-there-are) is about doing without one.
 
 More kinds of searches, with 0.3.0:
 
@@ -147,6 +147,34 @@ More kinds of searches, with 0.3.0:
 Tool output was searched in both.
 
 Not every session that the app does not find is a miss: its tools only know the sessions of the app, show 20 at most and say that a slow search can leave some out. They have no option to search one project, to find a session by its name or to show which files were changed, and a search does not say where in a session the match is.
+
+### Which sessions there are
+
+Since version 0.5.0 a message that asks for the sessions brings the list along. Three such questions, asked of Claude (Sonnet) in auto mode, each three times in a session of its own. Median times.
+
+| Question | Claude Code alone | Right | 0.4.0 | Right | 0.5.0 | Right |
+|---|---:|---:|---:|---:|---:|---:|
+| Which sessions were active today, and in which folders? | 7.1 s | 0 of 3 | 9.6 s | 2 of 3 | **5.7 s** | 3 of 3 |
+| In which of those of the last 12 hours is something unfinished? | 9.5 s | 0 of 3 | 16.2 s | 3 of 3 | **7.2 s** | 3 of 3 |
+| Which sessions were open last in this project? | 11.8 s | 2 of 3 | 7.7 s | 3 of 3 | **5.7 s** | 3 of 3 |
+| All nine, time in total | 87.5 s | 2 of 9 | 99.2 s | 8 of 9 | **56.0 s** | 9 of 9 |
+| Commands and other steps, mean | 1.4 | | 1.9 | | 0 | |
+
+Claude Code alone went by when files were written, counted 18 sessions where there were 16, and did not know their names. What is unfinished it guessed from the names of those that are running. With 0.4.0 Claude read how each session ended, so it could also say what was left to do. With 0.5.0 it can only say which ones Claude was not done with, and offers to look.
+
+An earlier build of 0.5.0 only gave the time of each session. Then Claude took one from 23 hours ago for one of the last 12 in two of three answers. Now each line also says how long ago it was.
+
+Which messages ask for the list is decided by the words of a sentence that speaks of sessions, chats or conversations, in seven languages. Many programs have those as well, and a message about them should not bring up a list of yours. Claude (Sonnet) wrote three sets of short messages for this without knowing how it works. Two were scored before anyone had looked at them:
+
+| | Want the list and get it | Do not want it and get it |
+|---|---:|---:|
+| First set, with patterns for whole phrases | 27 of 70 | 1 of 110 |
+| Second set, when single words decided | 58 of 80 | 2 of 140 |
+| A reviewer's 62 messages, made to be mistaken for it, when single words decided | | 53 of 62 |
+| Third set, when several had to come together. At least 60 of the others name nothing that belongs to a program | 63 of 80 | 0 of 160 |
+| All of these now, with what the misses taught | 208 of 230 | 1 of 472 |
+
+So the fourth row is what to expect. Of the 22 that are still missing, 13 have no word for a session in them at all ("what's running right now") or misspell it. Of 850 short messages in a real history 14 get the list, and it is of use for all of them.
 
 ### Auto mode
 
@@ -171,7 +199,7 @@ cargo bench -- --mine redirect rule   # your own history, searched for these wor
 
 Every command is started as a program of its own, as Claude does it, and runs once to warm up and nine times for the table. What it prints is checked against what is known to be in the made-up history. With `--mine`, only times are printed and nothing from your sessions.
 
-Median times with version 0.4.0. The real history has 141 sessions, and 1.6 GB of transcripts of subagents on top of its 3 GB, which only `files` reads. In brackets is what 0.3.0 took for it, measured on the same day while the computer was busier.
+Median times with version 0.4.0, and with 0.5.0 for the lists. The real history has 141 sessions, and 1.6 GB of transcripts of subagents on top of its 3 GB, which only `files` reads. In brackets is what the version before took for it: 0.3.0, measured on the same day while the computer was busier, and 0.4.0 for the lists.
 
 | Command | Made up, 1 GB | Made up, 3 GB | Real, 3 GB |
 |---|---:|---:|---:|
@@ -180,16 +208,17 @@ Median times with version 0.4.0. The real history has 141 sessions, and 1.6 GB o
 | `search --tools` | 106 ms | 343 ms | 112 ms (154) |
 | `search --project`, one session | 5 ms | 8 ms |  |
 | `recall` | 10 ms | 19 ms | 20 ms (45) |
-| `list` | 7 ms | 8 ms | 12 ms (28) |
-| `list <name>` | 6 ms | 9 ms |  |
+| `list` | 7 ms | 7 ms | 5 ms (12) |
+| `list <name>` | 8 ms | 11 ms | 13 ms (14) |
 | `read`, end of a session | 4 ms | 5 ms | 4 ms (29) |
 | `read`, around a match in the largest | 7 ms | 13 ms |  |
 | `files`, largest session | 12 ms | 26 ms |  |
 | `files`, every session | 19 ms | 50 ms | 78 ms (82) |
 | A message that points to earlier work | 13 ms | 23 ms | 21 ms (25) |
+| A message that asks for the sessions | 7 ms | 7 ms | 8 ms |
 | Any other message | 5 ms | 5 ms | 5 ms (5) |
 
-By turns with 0.3.0, so that both had the same conditions, the end of a session of 1.5 GB took 6.6 ms and not 47, that of one of 51 MB 6.2 ms and not 36, and `recall` 21 ms and not 29. `search` was as fast as before.
+By turns with 0.3.0, so that both had the same conditions, the end of a session of 1.5 GB took 6.6 ms and not 47, that of one of 51 MB 6.2 ms and not 36, and `recall` 21 ms and not 29. `search` was as fast as before. By turns with 0.4.0, version 0.5.0 lists 5 sessions in 4.7 ms and not 13.0, 20 in 5.4 ms and not 12.5, and those of one project in 2.4 ms and not 4.4. The other commands take as long as before.
 
 The first search looks at every line and builds the index. It was measured three times, each without an index and without a run to warm up. After that, only what is new is looked at. When there is more than 500 MB of that, a message does not wait for it: it is looked at in the background, and that message gets nothing.
 

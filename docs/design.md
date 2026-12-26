@@ -28,6 +28,9 @@ What remains is Claude reading and writing.
 - It speaks of an earlier conversation, or of what was said or agreed in one ("what did we decide", "konuşmuştuk"). Then what comes closest is always added. When it holds less than half of the topic, Claude is told so and how to look further, which spares it a search for the same words.
 - It only has words that may mean that ("did we", "yesterday", "hani"). Then something is added when it holds at least half of the topic.
 - It wants to go on where something stopped. In a new session that means an earlier one, otherwise the one it is in, and nothing is added.
+- It asks which sessions there are, or wants something done with those of some time or state ("reopen the chats from this morning"). Then the 20 that were active last are added, or those of the project if the message says so. When it also says what they were about, that is looked up first, and the list is only added when nothing fits.
+
+  Programs have sessions and chats as well, so the word alone says nothing. The words of the sentence are weighed: a question for which ones, "my", a recent time, a state such as "running", and what one does with sessions. One of these is not enough, and anything that belongs to a program ("page", "endpoint", "user") rules it out (`src/pointer.rs`).
 
 In all of these the topic needs words that are not everywhere, and Claude must not have talked about it in this conversation already. Long messages are left alone, because they bring their context along. Of 823 messages in a real history, 20 were taken for pointing back. The skill covers everything else.
 
@@ -82,9 +85,21 @@ The numbers behind this were chosen by how often the right exchange came up for 
 
 ## Listing sessions, and how one ended
 
-The index knows where the names, the first request and the last messages of each session are. So `list` reads about six lines of each session, and `read` with a session id alone reads the last messages from their places, also in a session of more than a gigabyte.
+`list` does not look at more than it shows, and does without the index:
 
-The price is that a long session does not show how many messages it has.
+1. The files are sorted by when they were written last. Nothing can have happened in a session after that, so the ones that were active last are among the first of them, and the others are not opened.
+2. The last 64 KB of a file mostly have both the last message and the name, because Claude Code writes the name again and again. Of 142 real sessions, 24 had the last message further back, before something long that Claude Code adds after an answer. The name can be megabytes back in or after a long turn. So the search goes on from there, in steps of 256 KB and up to 16 MB, and only a line that was cut is read again.
+3. The name that the user chose counts more than a generated one, and Claude Code writes them one right after the other.
+4. A session without a name is shown with its first request, from the start of the file.
+5. That is cleaned of credentials like everything else. Getting the patterns for this ready takes longer than all the rest, so each is only used where the text has something that it could match.
+
+What the last message is also tells whether Claude was done: after an answer it was, and after a request, a tool or an error it was not.
+
+Version 0.4.0 read six lines of every session by the index, which it had to load and check first, and cleaned a first request of each. Half of the time went into requests that nobody saw.
+
+With words, `list` looks at the end of every session, and takes the first requests from the index.
+
+`read` with a session id alone reads the last messages from the places that the index has, also in a session of more than a gigabyte. The price is that a long session does not show how many messages it has.
 
 ## Changed files
 
