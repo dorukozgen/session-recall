@@ -28,6 +28,9 @@ pub enum Command {
     Files(FilesArgs),
     /// Find what fits a question best, in whatever words it is asked
     Recall(RecallArgs),
+    /// Answer an event of Claude Code. The plugin runs this
+    #[command(hide = true)]
+    Hook,
     /// Look at everything once, so that the next command is fast. The plugin runs this
     #[command(hide = true)]
     Warm,

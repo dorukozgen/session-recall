@@ -1,0 +1,41 @@
+{
+  "description": "Puts what past sessions say in front of Claude, without extra steps.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/session-recall\" hook || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptExpansion": [
+      {
+        "matcher": "session-recall:recall",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/session-recall\" hook || true",
+            "timeout": 30,
+            "statusMessage": "Looking through past sessions"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/session-recall\" hook || true",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
