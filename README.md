@@ -58,15 +58,28 @@ These are the commands behind it. They work in your terminal as well.
 
 ### Recall
 
+The examples are from a small, made-up history.
+
 ```console
 $ session-recall recall which redirect did we choose for www
-140 sessions, 3.0 GB, 0.03 s, the best match holds 100% of the question
+3 sessions, 3 KB, 0.00 s, the best match holds 100% of the question
 
 ~/code/shop  "Checkout bug"
   2026-11-20 10:01  claude  c1e09ab7:20f3aa5d
     The 301 redirect turns it into a GET. A 308 redirect for www keeps the method.
       then user: yes, make it 308
       then claude: Done, www answers with 308 now.
+  2026-11-20 10:03  claude  c1e09ab7:a1b2c3d6
+    Done, www answers with 308 now.
+  2026-11-20 10:00  user    c1e09ab7:a1b2c3d4
+    the POST from the checkout form gets lost on www
+
+~/code/shop  "Domain setup"
+  2026-11-13 18:40  user    7c1e09ab:91be44c0
+    should www be a redirect rule or a second custom domain?
+      then claude: A redirect rule. One with status 301 is the usual choice.
+  2026-11-13 18:42  claude  7c1e09ab:5d20f3aa
+    A redirect rule. One with status 301 is the usual choice.
 ```
 
 `recall` does not need every word to be there. A word counts for as much as it is rare in your history, and the messages that hold the most of them close together come first, with what was said next.
@@ -75,12 +88,12 @@ $ session-recall recall which redirect did we choose for www
 
 ```console
 $ session-recall search redirect rule --project shop
-2 matches in 1 session (140 sessions, 3.0 GB, 0.0 s)
+2 matches in 1 session (3 sessions, 3 KB, 0.0 s)
 
 ~/code/shop  "Domain setup"
-  2026-11-14 18:42  claude  7c1e09ab:5d20f3aa
-    …a redirect rule with status 308 keeps the method, so the checkout POST survives…
-  2026-11-14 18:40  user    7c1e09ab:91be44c0
+  2026-11-13 18:42  claude  7c1e09ab:5d20f3aa
+    A redirect rule. One with status 301 is the usual choice.
+  2026-11-13 18:40  user    7c1e09ab:91be44c0
     should www be a redirect rule or a second custom domain?
 
 $ session-recall read 7c1e09ab:5d20f3aa
@@ -92,13 +105,15 @@ $ session-recall read 7c1e09ab:5d20f3aa
 
 ```console
 $ session-recall files --project shop --limit 1
-4 requests changed files (1 session, 12 MB, 0.0 s)
+3 requests changed files (3 sessions, 3 KB, 0.0 s)
 
 ~/code/shop  "Coupons"
-  2026-11-20 10:01  user    b2c3d4e5:0d4e8f21
+  2026-11-20 11:01  user    b2c3d4e5:0d4e8f21
     add a coupon field to the cart
-      2026-11-20 10:19  edited      +42     -7  src/cart.rs
-      2026-11-20 10:14  created    +118     -0  src/coupon.rs
+      2026-11-20 11:19  edited      +42     -7  src/cart.rs
+      2026-11-20 11:14  created    +118     -0  src/coupon.rs
+
+2 earlier requests not shown (raise --limit)
 ```
 
 Changes are grouped by the request they were made for. Edits, shell commands and subagents are covered. What you changed by hand is not.
@@ -144,8 +159,8 @@ On a laptop with an Intel Core Ultra 5 125U and a real history of 140 sessions (
 | | Claude Code's own session tools | session-recall |
 |---|---:|---:|
 | Search every session, tool output included | 6.0 s | **0.1 s** |
-| List the sessions | 0.04 s | 0.04 s |
-| Show how the largest session ended | 0.04 s | 0.05 s |
+| List the sessions | 0.03 s | 0.04 s |
+| Show how the largest session ended | 0.03 s | 0.06 s |
 
 What you notice more is the time until Claude has answered a question about earlier work. In a test with five questions it went down from 12.9 to 6.6 seconds when the plugin began to add what fits by itself. The rest is Claude reading and writing.
 

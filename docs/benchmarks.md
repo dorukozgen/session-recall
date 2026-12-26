@@ -27,16 +27,16 @@ A subagent (Claude Sonnet) called them in turn, one call at a time, for nine rou
 
 | | Claude Code | session-recall 0.2.1 | session-recall 0.3.0 |
 |---|---:|---:|---:|
-| Search every session, tool output included | 5.98 s (4.10-9.72) | 0.49 s (0.47-2.55) | **0.11 s** (0.09-0.70) |
-| List the sessions | 0.04 s (0.03-0.05) | 0.06 s (0.05-0.06) | 0.04 s (0.04-0.08) |
-| Show how the largest session ended, 1.5 GB | 0.04 s (0.03-0.08) | 0.05 s (0.05-0.08) | 0.05 s (0.04-0.10) |
-| A command that does nothing | | 0.05 s (0.04-0.06) | 0.04 s (0.03-0.06) |
+| Search every session, tool output included | 6.03 s (3.84-10.59) | 0.49 s (0.47-2.55) | **0.11 s** (0.09-0.84) |
+| List the sessions | 0.03 s (0.03-0.07) | 0.06 s (0.05-0.06) | 0.04 s (0.04-0.13) |
+| Show how the largest session ended, 1.5 GB | 0.03 s (0.03-0.05) | 0.05 s (0.05-0.08) | 0.06 s (0.05-0.09) |
+| A command that does nothing | | 0.05 s (0.04-0.06) | 0.04 s (0.03-0.05) |
 
-The last row is what running any command costs Claude. Listing sessions and reading the end of one take no longer than that.
+The last row is what running any command costs Claude. It is most of what listing sessions and reading the end of one take. The numbers for 0.2.1 are from a round of its own, three hours earlier.
 
 The searches were for three pairs of words. Claude Code found 9, 3 and 1 sessions, session-recall 20, 14 and 13. Not all of that is a miss: Claude Code's tools only know the sessions of the app, and say that a slow search can leave some out. Those tools have no option to search one project, to find a session by its name or to show which files were changed, and a search does not say where in a session the match is.
 
-Claude Code took between 1.8 and 9.7 seconds for these searches over the day, and session-recall 0.2.1 between 0.5 and 2.6. So how many times as fast one is as the other depends on when you look. The order of magnitude does not.
+Claude Code took between 1.8 and 10.6 seconds for these searches over the day, and session-recall 0.2.1 between 0.5 and 2.6. So how many times as fast one is as the other depends on when you look. The order of magnitude does not.
 
 ### Auto mode
 
