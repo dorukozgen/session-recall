@@ -1,0 +1,215 @@
+//! Matching that ignores case and accents.
+
+use memchr::memmem;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
+
+/// A parsed search query.
+#[derive(Debug)]
+pub(crate) struct Query {
+    words: Vec<String>,
+    phrase: String,
+}
+
+/// Where a query matched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Match {
+    /// Byte offset in the original text to centre an excerpt on.
+    pub at: usize,
+    pub closeness: Closeness,
+}
+
+/// How close together the words of a query were found, from worst to best.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Closeness {
+    /// Somewhere in the same message.
+    Far,
+    /// Close enough to be seen in one excerpt.
+    Near,
+    /// Next to each other, in the order of the query.
+    Phrase,
+}
+
+/// Longest distance, in bytes, that still counts as [`Closeness::Near`].
+const NEAR: usize = 200;
+
+impl Query {
+    /// Parses a query, or returns `None` when it holds nothing to search for.
+    pub(crate) fn parse(query: &str) -> Option<Self> {
+        let words: Vec<String> = query
+            .split_whitespace()
+            .map(|word| fold(word.trim_matches(|c: char| !c.is_alphanumeric())))
+            .filter(|word| !word.is_empty())
+            .collect();
+        let phrase = words.join(" ");
+        (!words.is_empty()).then_some(Self { words, phrase })
+    }
+
+    /// Matches when every word of the query begins a word of the text.
+    pub(crate) fn find(&self, text: &str) -> Option<Match> {
+        let folded = fold(text);
+        let mut places = Vec::new();
+        for (index, word) in self.words.iter().enumerate() {
+            let known = places.len();
+            places.extend(word_starts(&folded, word).map(|at| (at, index)));
+            if places.len() == known {
+                return None;
+            }
+        }
+        if let Some(at) = word_starts(&folded, &self.phrase).next() {
+            let at = original_offset(text, at);
+            return Some(Match {
+                at,
+                closeness: Closeness::Phrase,
+            });
+        }
+        places.sort_unstable();
+        let (start, end) = tightest_span(&places, self.words.len());
+        let is_near = end - start <= NEAR;
+        let middle = start + (end - start) / 2;
+        Some(Match {
+            at: original_offset(text, if is_near { middle } else { start }),
+            closeness: if is_near {
+                Closeness::Near
+            } else {
+                Closeness::Far
+            },
+        })
+    }
+}
+
+/// Finds the shortest stretch that holds every word, given sorted `(offset, word)` pairs.
+fn tightest_span(places: &[(usize, usize)], words: usize) -> (usize, usize) {
+    let mut counts = vec![0_usize; words];
+    let mut missing = words;
+    let mut first = 0;
+    let mut best = (0, usize::MAX);
+    for &(end, word) in places {
+        if counts[word] == 0 {
+            missing -= 1;
+        }
+        counts[word] += 1;
+        while missing == 0 {
+            let (start, word) = places[first];
+            if end - start < best.1 - best.0 {
+                best = (start, end);
+            }
+            counts[word] -= 1;
+            if counts[word] == 0 {
+                missing += 1;
+            }
+            first += 1;
+        }
+    }
+    best
+}
+
+fn word_starts<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
+    memmem::find_iter(text.as_bytes(), word).filter(|&at| {
+        !text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+    })
+}
+
+/// Lowercases text and drops accents, so "Dönüşüm" and "donusum" are equal.
+fn fold(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    for c in text.chars() {
+        fold_char(c, |c| folded.push(c));
+    }
+    folded
+}
+
+fn fold_char(c: char, mut push: impl FnMut(char)) {
+    if c.is_ascii() {
+        push(if c.is_ascii_whitespace() {
+            ' '
+        } else {
+            c.to_ascii_lowercase()
+        });
+        return;
+    }
+    for c in c.to_lowercase().nfd().filter(|&c| !is_combining_mark(c)) {
+        push(if c == 'ı' { 'i' } else { c });
+    }
+}
+
+/// Maps a byte offset in folded text back to the text it came from.
+fn original_offset(text: &str, folded_offset: usize) -> usize {
+    let mut folded_len = 0;
+    for (at, c) in text.char_indices() {
+        if folded_len >= folded_offset {
+            return at;
+        }
+        fold_char(c, |c| folded_len += c.len_utf8());
+    }
+    text.len()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "a failed setup should fail the test")]
+mod tests {
+    use super::*;
+
+    fn find(query: &str, text: &str) -> Option<Match> {
+        Query::parse(query).unwrap().find(text)
+    }
+
+    #[test]
+    fn ignores_case_and_accents_both_ways() {
+        assert!(find("donusum plani", "Dönüşüm PLANI hazır").is_some());
+        assert!(find("DÖNÜŞÜM", "donusum").is_some());
+        assert!(find("istanbul", "İSTANBUL").is_some());
+        assert!(find("ışık", "ISIK").is_some());
+    }
+
+    #[test]
+    fn a_word_matches_only_where_a_word_begins() {
+        assert!(find("plan", "planı inceledik").is_some());
+        assert!(find("history", "claude_history.rs").is_some());
+        assert!(find("lan", "planı inceledik").is_none());
+    }
+
+    #[test]
+    fn needs_every_word_in_any_order() {
+        assert!(find("redirect cloudflare", "cloudflare redirect rule").is_some());
+        assert!(find("redirect cloudflare", "cloudflare only").is_none());
+    }
+
+    #[test]
+    fn points_at_the_phrase_in_the_original_text() {
+        let text = "İĞÜ plan. Sonra dönüşüm planı";
+        let found = find("donusum plan", text).unwrap();
+        assert_eq!(found.closeness, Closeness::Phrase);
+        assert!(text[found.at..].starts_with("dönüşüm planı"));
+        assert_eq!(
+            find("plan donusum", text).unwrap().closeness,
+            Closeness::Near
+        );
+    }
+
+    #[test]
+    fn prefers_the_place_where_the_words_are_closest() {
+        let text = format!("redirect {} cloudflare a redirect rule", "x ".repeat(300));
+        let found = find("redirect cloudflare", &text).unwrap();
+        assert_eq!(found.closeness, Closeness::Near);
+        assert!(found.at > 600, "the far first word was chosen: {found:?}");
+
+        let text = format!("redirect {} cloudflare", "x ".repeat(300));
+        let found = find("redirect cloudflare", &text).unwrap();
+        assert_eq!((found.closeness, found.at), (Closeness::Far, 0));
+    }
+
+    #[test]
+    fn a_repeated_word_needs_only_one_place() {
+        assert!(find("plan plan", "one plan").is_some());
+    }
+
+    #[test]
+    fn punctuation_alone_is_not_a_query() {
+        assert!(Query::parse(" ?! -- ").is_none());
+        assert!(find("#213", "see PR #213").is_some());
+    }
+}
