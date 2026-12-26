@@ -1,0 +1,5 @@
+39e4237fabea5944c260dd738696c2936e529979e66f307d89dd3643f62112d1  session-recall-aarch64-apple-darwin
+cce38ae9a49705a721f325a81b89dc3d3db07c9810a3b8887ea7e01cdd77e006  session-recall-aarch64-unknown-linux-gnu
+fee2ddd7240e7684614b1ded354fc227996e8d0492218a8a63869d92dd21b1b6  session-recall-x86_64-apple-darwin
+d92a1d6c76d44bfc4d908ab9deb6987da4825e0061f8c8d163bd85c2cd2c1ce3  session-recall-x86_64-pc-windows-gnu.exe
+a01faea4da3f7dcc2cf5085e98410816920c21332ebcf02c98d64094df7cc64a  session-recall-x86_64-unknown-linux-gnu
