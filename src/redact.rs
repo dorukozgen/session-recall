@@ -63,8 +63,13 @@ pub(crate) fn clean(text: &str) -> String {
     let text = URL_PASSWORD.replace_all(&text, format!("${{head}}{MASK}@"));
     let text: Cow<'_, str> = ASSIGNMENT.replace_all(&text, mask_assignment);
     text.chars()
-        .filter(|&c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .filter(|&c| !(c.is_control() || is_bidi_control(c)) || matches!(c, '\n' | '\t'))
         .collect()
+}
+
+/// These reorder the text around them, so what is shown is not what is there.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 fn is_credential(word: &str) -> bool {
@@ -155,5 +160,6 @@ mod tests {
     #[test]
     fn drops_terminal_control_sequences() {
         assert_eq!(clean("\x1b[31mred\x1b[0m\x07\n\tend"), "red\n\tend");
+        assert_eq!(clean("invoice\u{202e}gnp.exe"), "invoicegnp.exe");
     }
 }
