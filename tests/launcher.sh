@@ -178,6 +178,38 @@ check "without telling the user a second time" '[ -z "$output" ]'
 cp "$work/cargo" "$work/tools/cargo"
 rm "$work/offline"
 
+# On a Mac as well, where `find` counts a day that has begun as a whole one.
+cat >"$work/tools/find" <<END
+#!/bin/sh
+left=\$#
+while [ \$left -gt 0 ]; do
+    case \$1 in
+        -mtime) set -- "\$@" -mmin "+\$((\${2#+} * 1440))" && shift 2 && left=\$((left - 2)) ;;
+        *) set -- "\$@" "\$1" && shift && left=\$((left - 1)) ;;
+    esac
+done
+exec "$work/system/find" "\$@"
+END
+chmod +x "$work/tools/find"
+touch "$work/offline"
+rm "$work/tools/cargo"
+on Darwin arm64
+run hook
+until_true '[ -e "$cache/failed" ]'
+run hook
+minutes_ago=$(date -d '3 minutes ago' +%Y%m%d%H%M 2>/dev/null || date -v-3M +%Y%m%d%H%M)
+touch -t "$minutes_ago" "$cache/told"
+for message in 1 2 3; do run hook; done
+sleep 1
+check "on a Mac it is not tried again after minutes either" '[ "$(downloads)" = 1 ]'
+touch -t 202001010000 "$cache/told"
+run hook
+until_true '[ "$(downloads)" = 2 ]'
+check "but the next day it is" '[ "$(downloads)" = 2 ]'
+until_true '[ ! -e "$cache/preparing" ]'
+rm "$work/tools/find" "$work/offline"
+cp "$work/cargo" "$work/tools/cargo"
+
 echo "echo changed" >>"$work/server/session-recall-x86_64-unknown-linux-gnu"
 on Linux x86_64
 run hello

@@ -7,6 +7,7 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::cli::Scope;
 use crate::query::fold;
@@ -75,12 +76,13 @@ impl Store {
     pub(crate) fn select(&self, scope: &Scope) -> Result<Vec<&Session>> {
         let current = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
         let here = match scope.project.as_deref() {
-            Some(".") => Some(encode_project(&std::env::current_dir()?.to_string_lossy())),
+            Some(".") => Some(self.project_of(&std::env::current_dir()?)),
             _ => None,
         };
         // A folder may be spelled with or without the accents the user types.
         let project = scope.project.as_deref().map(|project| {
-            [project.to_lowercase(), fold(project)].map(|project| encode_project(&project))
+            let [together, apart] = spellings(&project.to_lowercase());
+            [together, apart, encode_project(&fold(project))]
         });
         Ok(self
             .sessions
@@ -101,6 +103,14 @@ impl Store {
                 })
             })
             .collect())
+    }
+
+    /// The name under which Claude Code keeps the sessions of the project in a folder.
+    pub(crate) fn project_of(&self, folder: &Path) -> String {
+        let folder = folder.to_string_lossy();
+        let is_there = |name: &String| self.sessions.iter().any(|one| one.project == *name);
+        let named = spellings(&folder).into_iter().find(is_there);
+        named.unwrap_or_else(|| encode_project(&folder))
     }
 
     /// Finds the one session whose id begins with `prefix`.
@@ -196,6 +206,21 @@ pub(crate) fn encode_project(path: &str) -> String {
             _ => '-',
         })
         .collect()
+}
+
+/// Encodes a path in both ways that an accent can be written: in one with its
+/// letter, and as a character of its own. macOS often keeps folders in the second
+/// way, whoever types their name does it in the first, and in an encoded name
+/// they are not the same.
+fn spellings(path: &str) -> [String; 2] {
+    let (together, apart): (String, String) = (path.nfc().collect(), path.nfd().collect());
+    [encode_project(&together), encode_project(&apart)]
+}
+
+/// Whether a folder is the one of a project.
+pub(crate) fn is_folder_of(folder: &Path, project: &str) -> bool {
+    let folder = folder.to_string_lossy();
+    encode_project(&folder) == project || spellings(&folder).iter().any(|name| name == project)
 }
 
 #[cfg(test)]

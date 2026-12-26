@@ -219,6 +219,52 @@ fn the_project_filter_works_with_and_without_accents() {
 }
 
 #[test]
+fn a_folder_is_found_however_its_accents_are_stored() {
+    // In one with the letter as it is typed, or as a character of its own as macOS
+    // often stores it. Claude Code can name its folder after either.
+    let [together, apart] = ["d\u{fc}kkan", "du\u{308}kkan"];
+    let folders = tempfile::tempdir().unwrap();
+    let folders = fs::canonicalize(folders.path()).unwrap();
+    let encode = |path: &std::path::Path| -> String {
+        let is_kept = |c: char| c.is_ascii_alphanumeric();
+        let path = path.to_str().unwrap().chars();
+        path.map(|c| if is_kept(c) { c } else { '-' }).collect()
+    };
+    for (stored, named) in [
+        (together, together),
+        (apart, apart),
+        (apart, together),
+        (together, apart),
+    ] {
+        let home = Home(tempfile::tempdir().unwrap());
+        let stored = folders.join(stored);
+        fs::create_dir_all(&stored).unwrap();
+        let cwd = stored.to_str().unwrap();
+        let say = |kind: &str, id: &str, text: &str| {
+            message(kind, id, "2026-12-01T10:00:00.000Z", cwd, text)
+        };
+        let lines = [say("user", "a1", "vitrin"), say("assistant", "a2", "done")];
+        home.write(&encode(&folders.join(named)), ALPHA, &lines);
+        for typed in [together, apart, "DÜKKAN", "."] {
+            let mut command = home.command(&["list", "--project", typed]);
+            let output = command.current_dir(&stored).output().unwrap();
+            let out = String::from_utf8(output.stdout).unwrap();
+            assert!(
+                out.starts_with("1 session "),
+                "{stored:?} {named:?} {typed:?}: {out}"
+            );
+        }
+        let mut command = home.command(&["recall", "where did we stop"]);
+        let output = command.current_dir(&stored).output().unwrap();
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            out.contains("the last session of this project"),
+            "{stored:?} {named:?}: {out}"
+        );
+    }
+}
+
+#[test]
 fn the_plugin_and_the_program_have_the_same_version() {
     let manifest = include_str!("../.claude-plugin/plugin.json");
     let version = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));

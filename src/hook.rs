@@ -22,7 +22,7 @@ use crate::lines::Line;
 use crate::list::latest_sessions;
 use crate::pointer::{Pointer, is_about_this_project};
 use crate::recall::{Question, latest, recall};
-use crate::store::{self, Session, Store, encode_project};
+use crate::store::{self, Session, Store, encode_project, is_folder_of};
 use crate::text::{count, local_time};
 use crate::transcript::{Entry, Include, Speaker, parse_line, typed_text};
 
@@ -303,7 +303,7 @@ fn of_project(event: &Event, sessions: &[&Session]) -> Option<(String, usize)> {
     // Work in a worktree belongs to the project it was made from.
     let here = project.split(WORKTREES).next()?;
     let mut folders = Path::new(&event.cwd).ancestors();
-    let root = folders.find(|folder| encode_project(&folder.to_string_lossy()) == here);
+    let root = folders.find(|folder| is_folder_of(folder, here));
     let below = |session: &Session| session.project.strip_prefix(here).map(str::to_owned);
     let may_be_here = |session: &&&Session| {
         below(session).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
