@@ -103,12 +103,13 @@ fn summarize<'a>(session: &'a Session, query: Option<&Query>) -> io::Result<Opti
     let title = if !title.is_empty() && is_match(&named) {
         title.quoted()
     } else {
-        let first = read_start(session, first_request)?.unwrap_or_default();
+        // Cleaned before it is matched, so that nobody can guess at a hidden secret.
+        let first = clean(&read_start(session, first_request)?.unwrap_or_default());
         if !is_match(&format!("{named}  {first}")) {
             return Ok(None);
         }
         if title.is_empty() && !first.is_empty() {
-            format!("  {}", excerpt(&clean(&first), 0, TITLE_LENGTH))
+            format!("  {}", excerpt(&first, 0, TITLE_LENGTH))
         } else {
             title.quoted()
         }
