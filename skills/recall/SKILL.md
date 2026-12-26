@@ -2,7 +2,7 @@
 name: recall
 description: Search and read the user's past Claude Code sessions on this machine. Use when the user points to earlier work that is not in this conversation, in any language ("we talked about this", "in the other session", "do you remember", "geçen konuşmuştuk"), asks what was decided, tried or done before, which files were changed last or why, which sessions there are, or wants to pick up where another session stopped.
 argument-hint: [what to look for]
-allowed-tools: Bash(session-recall search *) Bash(session-recall read *) Bash(session-recall list) Bash(session-recall list *) Bash(session-recall files) Bash(session-recall files *)
+allowed-tools: Bash(session-recall *)
 ---
 
 # Recall past sessions
