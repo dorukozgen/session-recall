@@ -12,7 +12,9 @@ In a sample of 40 sessions, only about 2% of the content was written by the user
 
 **No index.** Reading everything takes well under a second, so an index would add state that can go stale and save nothing you would notice. This is worth another look if histories grow about ten times.
 
-**Built on first use.** The repository has no binaries. `bin/session-recall` builds the program from the locked dependencies once per version and keeps it in the user's cache folder.
+**No setup.** The repository has no binaries, because every install would then download those of all platforms and versions. On first use `bin/session-recall` downloads the one for this computer from the release, and only runs it when it matches `checksums.txt` and reports the right version. In every other case it builds the program from the locked dependencies. The result is kept in the user's cache folder, once per version.
+
+The checksums are part of the repository, so replacing a file of a release is not enough to get it run.
 
 **The conversation by default.** These are left out:
 
@@ -34,6 +36,12 @@ Messages typed while Claude was working are stored differently, as attachments. 
 5. Matches rank by how close together the words are (a phrase, near, anywhere in the message), then by date.
 6. Copies of a message in resumed or forked sessions are shown once.
 
+## Changed files
+
+Claude Code stores what a tool changed next to the tool's result: the patch of an edit, and for a shell command the files that differ after it ran. `files` reads those records. It does not guess from the text of commands.
+
+A change belongs to the last message the user had sent before it. Changes by subagents are in transcripts of their own and are put in their place by time. A file that was made and removed again for the same request is left out, and so are files in the system's temporary folders.
+
 ## Credentials
 
 People paste keys into chats, often glued to a label. Output is masked in three ways: by known formats, by assignments such as `password=...`, and by long words that mix digits with both letter cases. Text is masked before it is matched a second time, so a search cannot confirm that a value exists.
@@ -42,6 +50,6 @@ Masking works by pattern and can miss things. It reduces what is repeated into n
 
 ## Left out for now
 
-- subagent transcripts
+- searching what subagents wrote
 - Windows
 - sessions on other machines

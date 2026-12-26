@@ -6,11 +6,11 @@ A [Claude Code](https://code.claude.com) plugin that lets Claude search and read
 >
 > **Claude:** You chose a 308 from `www` to the bare domain (session "Domain setup", 14 November). A 301 was ruled out because it lets browsers turn a POST into a GET.
 
-Claude Code already stores every session on your disk, but a new session cannot see the old ones. This plugin adds a small Rust program that searches them, and a skill that tells Claude when to use it.
+Claude Code already stores every session on your disk, but a new session cannot see the old ones. This plugin adds a small, fast program that searches them, and a skill that tells Claude when to use it.
 
 ## Install
 
-You need [Rust](https://rustup.rs) 1.88 or later. In Claude Code:
+In Claude Code:
 
 ```
 /plugin marketplace add dorukozgen/session-recall
@@ -20,15 +20,35 @@ You need [Rust](https://rustup.rs) 1.88 or later. In Claude Code:
 /plugin install session-recall@dorukozgen
 ```
 
-The first search builds the program, which takes about half a minute. After that, just ask about earlier work, or type `/session-recall:recall` followed by what you are looking for.
+Then start a new session and ask about earlier work, or type `/session-recall:recall` followed by what you are looking for.
 
-To use the command in your own terminal as well:
+The first use downloads a ready-made program of a few megabytes for your computer and checks it. You do not need Rust or anything else.
+
+| System | Ready-made program | Tried on a real computer |
+|---|---|---|
+| Linux, Intel/AMD | yes | yes |
+| Linux, ARM | yes | not yet |
+| macOS, Apple Silicon and Intel | yes | not yet |
+| Windows, with [Git for Windows](https://git-scm.com/downloads/win) | yes | not yet |
+
+If the program does not run on your computer, or there is none for it (Alpine Linux, for example), it is built from source instead. That needs [Rust](https://rustup.rs) 1.88 or later. Please [open an issue](https://github.com/dorukozgen/session-recall/issues) when that happens on a system in the table.
+
+To use the command in your own terminal as well, with Rust installed:
 
 ```bash
 cargo install --git https://github.com/dorukozgen/session-recall
 ```
 
 ## Use
+
+| Ask Claude | Command it runs |
+|---|---|
+| What did we decide about redirects? | `session-recall search redirect rule` |
+| Which files did we change last in the shop, and why? | `session-recall files --project shop` |
+| Which session was the domain setup in? | `session-recall list domain setup` |
+| How did that session end? | `session-recall read 7c1e09ab` |
+
+### Search and read
 
 ```console
 $ session-recall search redirect rule --project shop
@@ -43,31 +63,48 @@ $ session-recall search redirect rule --project shop
 $ session-recall read 7c1e09ab:5d20f3aa
 ```
 
-`search` finds messages that contain every word. Case and accents are ignored, and a word also matches longer words it begins. Messages where the words are close together come first, then the newest.
+`search` finds messages that contain every word. Case and accents are ignored, and a word also matches longer words it begins. Messages where the words are close together come first, then the newest. `read` shows the conversation around a match.
 
-| Option | |
-|---|---|
-| `--project <text>` | Only projects whose path contains the text, `.` for the current folder |
-| `--since <when>`, `--until <date>` | Only a period: `12h`, `30d`, `2w` or `2026-12-01` |
-| `--from user\|claude` | Only one side of the conversation |
-| `--tools` | Also search tool calls and their output |
-| `--summaries` | Also search the summaries written when a session was compacted |
-| `--limit`, `--per-session` | How many messages to show |
+### Changed files
 
-`read` shows the conversation around a match. Give it a session id alone to see how that session ended. `session-recall help read` lists its options.
+```console
+$ session-recall files --project shop --limit 1
+4 requests changed files (1 session, 12 MB, 0.0 s)
+
+~/code/shop  "Coupons"
+  2026-11-20 10:01  user    b2c3d4e5:0d4e8f21
+    add a coupon field to the cart
+      2026-11-20 10:19  edited      +42     -7  src/cart.rs
+      2026-11-20 10:14  created    +118     -0  src/coupon.rs
+```
+
+Changes are grouped by the request they were made for. Edits, shell commands and subagents are covered. What you changed by hand is not.
+
+### Options
+
+| Option | For | |
+|---|---|---|
+| `--project <text>` | search, list, files | Only projects whose path contains the text, `.` for the current folder |
+| `--since <when>`, `--until <date>` | search, list, files | Only a period: `12h`, `30d`, `2w` or `2026-12-01` |
+| `--from user\|claude` | search | Only one side of the conversation |
+| `--tools` | search, read | Also tool calls and their output |
+| `--summaries` | search | Also the summaries written when a session was compacted |
+| `--path <text>` | files | Only files whose path contains the text |
+
+`session-recall help <command>` lists the rest.
 
 ## Privacy
 
-- Everything runs on your computer. The program makes no network requests and never writes to your sessions.
+- Everything runs on your computer. The program makes no network requests and never writes to your sessions. The one download, on first use, comes from this repository's releases and has to match [checksums.txt](checksums.txt).
 - What Claude reads from an old session becomes part of the current conversation, like any file it opens.
 - Text that looks like a password, key or token is replaced with `[redacted]`, and searching for such a value finds nothing. This is a safety net that works by pattern, not a guarantee.
 
 ## Good to know
 
 - Only sessions on this computer are searched, and only as long as Claude Code keeps them (`cleanupPeriodDays`, 30 days by default).
-- Subagent transcripts are not searched.
+- What subagents wrote is not searched. The files they changed are listed.
 - The transcript format is internal to Claude Code and can change. Lines the program does not recognise are skipped.
-- It is developed and tested on Linux. macOS should work but has not been tested yet, and Windows is not supported.
+- If you would rather not run a downloaded program, set `SESSION_RECALL_FROM_SOURCE=1` before starting Claude Code and it is built from source.
 
 ## Speed
 
@@ -81,7 +118,7 @@ cargo clippy --all-targets -- -D warnings
 claude --plugin-dir .
 ```
 
-`bin/session-recall` builds once per version. While changing the code, run `target/release/session-recall`, or delete `~/.cache/session-recall`.
+`bin/session-recall` prepares the program once per version and keeps it in `~/.cache/session-recall`. While changing the code, run `target/release/session-recall` instead. `scripts/release.sh` builds the programs of a release.
 
 ## License
 
