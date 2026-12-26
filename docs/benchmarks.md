@@ -164,7 +164,7 @@ Claude Code alone went by when files were written, counted 18 sessions where the
 
 An earlier build of 0.5.0 only gave the time of each session. Then Claude took one from 23 hours ago for one of the last 12 in two of three answers. Now each line also says how long ago it was.
 
-Which messages ask for the list is decided by the words of a sentence that speaks of sessions, chats or conversations, in seven languages. Many programs have those as well, and a message about them should not bring up a list of yours. Claude (Sonnet) wrote three sets of short messages for this without knowing how it works. Two were scored before anyone had looked at them:
+Which messages ask for the list is decided by the words of a sentence that speaks of sessions, chats or conversations, in seven languages. Many programs have those as well, and a message about them should not bring up a list of yours. Claude (Sonnet) wrote three sets of short messages for this without knowing how it works. Two were scored before anyone had looked at them. All of them are in [`tests/messages.json`](../tests/messages.json).
 
 | | Want the list and get it | Do not want it and get it |
 |---|---:|---:|

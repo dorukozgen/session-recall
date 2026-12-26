@@ -505,6 +505,39 @@ mod tests {
         }
     }
 
+    /// The messages were written by Claude, which did not know how this works.
+    /// `docs/benchmarks.md` tells how that went before the words were chosen by them.
+    #[test]
+    fn hardly_a_message_is_misunderstood() {
+        #[derive(serde::Deserialize)]
+        struct Messages {
+            want_the_list: Vec<String>,
+            do_not: Vec<String>,
+        }
+        let messages: Messages =
+            sonic_rs::from_str(include_str!("../tests/messages.json")).expect("the file is valid");
+        let gets_it = |message: &&String| {
+            let pointer = Pointer::of(message);
+            matches!(pointer, Some(Pointer::Sessions | Pointer::SessionsAbout))
+        };
+        let missed: Vec<_> = messages
+            .want_the_list
+            .iter()
+            .filter(|message| !gets_it(message))
+            .collect();
+        let mistaken: Vec<_> = messages.do_not.iter().filter(gets_it).collect();
+        assert!(
+            missed.len() <= 22,
+            "{} are missed: {missed:#?}",
+            missed.len()
+        );
+        assert!(
+            mistaken.len() <= 1,
+            "{} get it by mistake: {mistaken:#?}",
+            mistaken.len()
+        );
+    }
+
     #[test]
     fn a_topic_is_looked_up_before_sessions_are_listed() {
         for message in [
