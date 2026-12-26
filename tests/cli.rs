@@ -227,6 +227,7 @@ fn a_folder_with_a_very_long_name_is_found() {
         .join("and-another-one".repeat(8));
     fs::create_dir_all(&folder).unwrap();
     let cwd = folder.to_str().unwrap();
+    let in_json = cwd.replace('\\', r"\\");
     let is_kept = |c: char| c.is_ascii_alphanumeric();
     let name: String = cwd
         .chars()
@@ -237,7 +238,7 @@ fn a_folder_with_a_very_long_name_is_found() {
         "user",
         "a1",
         "2026-12-01T10:00:00.000Z",
-        cwd,
+        &in_json,
         "vitrin",
     )];
     home.write(&format!("{}-1x9k2", &name[..200]), ALPHA, &lines);
@@ -268,9 +269,9 @@ fn a_folder_is_found_however_its_accents_are_stored() {
         let home = Home(tempfile::tempdir().unwrap());
         let stored = folders.join(stored);
         fs::create_dir_all(&stored).unwrap();
-        let cwd = stored.to_str().unwrap();
+        let cwd = stored.to_str().unwrap().replace('\\', r"\\");
         let say = |kind: &str, id: &str, text: &str| {
-            message(kind, id, "2026-12-01T10:00:00.000Z", cwd, text)
+            message(kind, id, "2026-12-01T10:00:00.000Z", &cwd, text)
         };
         let lines = [say("user", "a1", "vitrin"), say("assistant", "a2", "done")];
         home.write(&encode(&folders.join(named)), ALPHA, &lines);

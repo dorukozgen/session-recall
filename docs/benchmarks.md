@@ -163,7 +163,7 @@ Median times:
 | A message that asks for the sessions | 4 ms | 4 ms | 5 ms |
 | Any other message | 6 ms | 5 ms | 5 ms |
 
-The first search looks at every line and builds the index. After that, only what is new is looked at. When there is more than 500 MB of that, a message does not wait for it: it is looked at in the background, and that message gets nothing.
+The first search looks at every line and builds the index. It was measured three times, each without an index and without a run to warm up. After that, only what is new is looked at. When there is more than 500 MB of that, a message does not wait for it: it is looked at in the background, and that message gets nothing.
 
 These times are with the files in the system's cache. With none of them there, as after a restart, a message that points to earlier work took 350 ms on the real history, `search` 330 ms and `search --tools` 1050 ms. When other programs need all of the memory it is the same: `search --tools` then took 0.7 to 3 s.
 

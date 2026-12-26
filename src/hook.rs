@@ -190,8 +190,8 @@ fn recall_for(event: &Event, message: &str, pointer: Pointer) -> Option<String> 
         note = format!(
             "{} sessions were looked through, and the best match holds {:.0}% of what the \
              message is about. So what is meant may not be among these, or was said in other \
-             words. `session-recall recall \"<other words>\"` looks for those, and `session-recall \
-             search --tools \"<words>\"` also in commands, file contents and error messages.",
+             words. `session-recall recall '<other words>'` looks for those, and `session-recall \
+             search --tools '<words>'` also in commands, file contents and error messages.",
             found.read,
             found.fit * 100.0
         );
@@ -211,7 +211,7 @@ fn for_skill(event: &Event, arguments: &str) -> Option<String> {
     if index.is_behind(&sessions) {
         let text = "session-recall has not looked the question up. There are past sessions on this \
                     computer that it has not seen yet, and it is reading them now. `session-recall \
-                    recall \"<question>\"` waits for that and then answers.";
+                    recall '<question>'` waits for that and then answers.";
         return Some(text.to_owned());
     }
     // What the user wrote can hold better words than what Claude made of it.
@@ -294,7 +294,7 @@ fn list_sessions(event: &Event, message: &str, why: &str) -> Option<String> {
          {lines}\n\
          `session-recall list` has more of them (`--limit 50`, `--since 7d`, or words of a name), \
          `session-recall read <id>` shows how one ended, and `session-recall recall \
-         \"<question>\"` finds what was said."
+         '<question>'` finds what was said."
     ))
 }
 

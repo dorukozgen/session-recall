@@ -51,19 +51,19 @@ These are the commands behind it. They work in your terminal as well.
 
 | Question | Command |
 |---|---|
-| Anything, in your own words | `session-recall recall "what did we decide about redirects?"` |
+| Anything, in your own words | `session-recall recall 'what did we decide about redirects?'` |
 | Which files did we change last in the shop, and why? | `session-recall files --project shop` |
 | Which sessions did I work in last, and which are unfinished? | `session-recall list` |
-| Which session was the domain setup in? | `session-recall list "domain setup"` |
+| Which session was the domain setup in? | `session-recall list 'domain setup'` |
 | How did that session end? | `session-recall read 7c1e09ab` |
-| Every message with these words | `session-recall search "redirect rule"` |
+| Every message with these words | `session-recall search 'redirect rule'` |
 
 ### Recall
 
 The examples are from a small, made-up history.
 
 ```console
-$ session-recall recall "which redirect did we choose for www?"
+$ session-recall recall 'which redirect did we choose for www?'
 3 sessions, 2 KB, 0.00 s, the best match holds 100% of the question
 
 ~/code/shop  "Checkout bug"
@@ -100,7 +100,7 @@ The session in which something happened last comes first. "unfinished" means tha
 ### Search and read
 
 ```console
-$ session-recall search "redirect rule" --project shop
+$ session-recall search 'redirect rule' --project shop
 2 matches in 1 session (3 sessions, 3 KB, 0.0 s)
 
 ~/code/shop  "Domain setup"

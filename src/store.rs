@@ -81,8 +81,10 @@ impl Store {
         };
         // A folder may be spelled with or without the accents the user types.
         let project = scope.project.as_deref().map(|project| {
-            let [together, apart] = spellings(&project.to_lowercase());
-            [together, apart, encode_project(&fold(project))]
+            let project = project.to_lowercase();
+            let [together, apart] = spellings(&project);
+            let without = encode_project(&fold(&project));
+            [encode_project(&project), together, apart, without]
         });
         Ok(self
             .sessions
@@ -108,18 +110,26 @@ impl Store {
     /// The name under which Claude Code keeps the sessions of the project in a folder.
     pub(crate) fn project_of(&self, folder: &Path) -> String {
         let folder = folder.to_string_lossy();
-        let names = spellings(&folder);
-        let stored = names.iter().find_map(|name| self.stored(name));
-        stored.unwrap_or_else(|| encode_project(&folder))
+        let name = encode_project(&folder);
+        // As it is first. Elsewhere than on a Mac two folders can differ in just that.
+        let stored = self.stored(&name).or_else(|| {
+            let names = spellings(&folder);
+            names.iter().find_map(|name| self.stored(name))
+        });
+        stored.unwrap_or(name)
     }
 
     /// The name of a project as it is on the disk, or `None` when it has no sessions.
     pub(crate) fn stored(&self, name: &str) -> Option<String> {
-        let find = |ignores_case| {
+        let find = |is_it: &dyn Fn(&str) -> bool| {
             let mut projects = self.sessions.iter().map(|session| &session.project);
-            projects.find(|project| is_name_of(project, name, ignores_case))
+            projects.find(|project| is_it(project))
         };
-        find(false).or_else(|| find(IGNORES_CASE)).cloned()
+        // The more a name has to be stretched to fit, the later.
+        find(&|project| project == name)
+            .or_else(|| find(&|project| is_same_name(project, name, IGNORES_CASE)))
+            .or_else(|| find(&|project| is_cut_from(project, name, IGNORES_CASE)))
+            .cloned()
     }
 
     /// Finds the one session whose id begins with `prefix`.
@@ -223,17 +233,19 @@ const IGNORES_CASE: bool = cfg!(any(target_os = "macos", windows));
 /// Claude Code cuts longer names off here, and adds a number made of all of it.
 const LONGEST_NAME: usize = 200;
 
-/// Whether a folder with sessions is the one for an encoded path.
-fn is_name_of(stored: &str, name: &str, ignores_case: bool) -> bool {
-    let is_same =
-        |one: &str, other: &str| one == other || ignores_case && one.eq_ignore_ascii_case(other);
-    if name.len() <= LONGEST_NAME {
-        return is_same(stored, name);
-    }
-    let beginning = stored.get(..LONGEST_NAME);
-    let is_cut = stored.as_bytes().get(LONGEST_NAME) == Some(&b'-');
-    is_same(stored, name)
-        || is_cut && beginning.is_some_and(|beginning| is_same(beginning, &name[..LONGEST_NAME]))
+fn is_same_name(one: &str, other: &str, ignores_case: bool) -> bool {
+    one == other || ignores_case && one.eq_ignore_ascii_case(other)
+}
+
+/// Whether the name of a folder with sessions is what is left of a longer one.
+fn is_cut_from(stored: &str, name: &str, ignores_case: bool) -> bool {
+    let (Some(beginning), Some(of_name)) = (stored.get(..LONGEST_NAME), name.get(..LONGEST_NAME))
+    else {
+        return false;
+    };
+    name.len() > LONGEST_NAME
+        && stored.as_bytes().get(LONGEST_NAME) == Some(&b'-')
+        && is_same_name(beginning, of_name, ignores_case)
 }
 
 /// Encodes a path in both ways that an accent can be written: in one with its
@@ -248,30 +260,67 @@ fn spellings(path: &str) -> [String; 2] {
 /// Whether a folder is the one of a project.
 pub(crate) fn is_folder_of(folder: &Path, project: &str) -> bool {
     let folder = folder.to_string_lossy();
-    let names = spellings(&folder);
-    names
+    let [together, apart] = spellings(&folder);
+    [encode_project(&folder), together, apart]
         .iter()
-        .any(|name| is_name_of(project, name, IGNORES_CASE))
-        || is_name_of(project, &encode_project(&folder), IGNORES_CASE)
+        .any(|name| {
+            is_same_name(project, name, IGNORES_CASE) || is_cut_from(project, name, IGNORES_CASE)
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn store(projects: &[&str]) -> Store {
+        let session = |project: &&str| Session {
+            id: String::new(),
+            path: PathBuf::new(),
+            project: (*project).to_owned(),
+            len: 0,
+            modified: SystemTime::UNIX_EPOCH,
+        };
+        Store {
+            projects: PathBuf::new(),
+            sessions: projects.iter().map(session).collect(),
+        }
+    }
+
     #[test]
-    fn a_project_is_known_by_what_claude_code_makes_of_its_name() {
-        assert!(is_name_of("-work-shop", "-work-shop", false));
-        assert!(!is_name_of("-work-Shop", "-work-shop", false));
-        assert!(is_name_of("-work-Shop", "-work-shop", true));
-        assert!(!is_name_of("-work-shop-2", "-work-shop", true));
-        // A long one is cut, and what comes after that is not known here.
+    fn the_name_of_a_project_that_fits_exactly_comes_first() {
+        let long = format!("-work-{}", "a".repeat(300));
+        let [one, two] = ["1x9k2", "8q4m7"].map(|end| format!("{}-{end}", &long[..200]));
+        let store = store(&["-work-d-kkan", "-work-du-kkan", &one, &two]);
+        assert_eq!(store.stored(&two).as_deref(), Some(two.as_str()));
+        assert_eq!(store.stored(&long).as_deref(), Some(one.as_str()));
+        assert_eq!(store.stored("-work-shop"), None);
+        // Two folders on Linux, which are the same one on a Mac.
+        let of = |folder: &str| store.project_of(Path::new(folder));
+        assert_eq!(of("/work/d\u{fc}kkan"), "-work-d-kkan");
+        assert_eq!(of("/work/du\u{308}kkan"), "-work-du-kkan");
+        assert_eq!(of("/work/other"), "-work-other");
+    }
+
+    #[test]
+    fn names_of_projects_can_differ_in_capitals_and_be_cut() {
+        assert!(!is_same_name("-work-Shop", "-work-shop", false));
+        assert!(is_same_name("-work-Shop", "-work-shop", true));
+        assert!(!is_same_name("-work-shop-2", "-work-shop", true));
         let name = format!("-work-{}", "a".repeat(300));
-        assert!(is_name_of(&format!("{}-1x9k2", &name[..200]), &name, false));
-        assert!(!is_name_of(&name[..200], &name, false));
-        assert!(!is_name_of(
+        assert!(is_cut_from(
+            &format!("{}-1x9k2", &name[..200]),
+            &name,
+            false
+        ));
+        assert!(!is_cut_from(&name[..200], &name, false));
+        assert!(!is_cut_from(
             &format!("{}-1x9k2", &name[..199]),
             &name,
+            false
+        ));
+        assert!(!is_cut_from(
+            &format!("{}-1x9k2", &name[..200]),
+            &name[..200],
             false
         ));
     }
