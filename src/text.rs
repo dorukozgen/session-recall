@@ -1,13 +1,30 @@
 //! Small text helpers shared by the commands.
 
+use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
+/// The local time zone. Nearly every system but Windows has its rules in this
+/// file. To find out its name as well would take many times as long.
+static LOCAL: LazyLock<TimeZone> = LazyLock::new(|| {
+    let rules = match std::env::var_os("TZ") {
+        Some(_) => None,
+        None => fs::read("/etc/localtime").ok(),
+    };
+    let zone = rules.and_then(|rules| TimeZone::tzif("Local", &rules).ok());
+    zone.unwrap_or_else(TimeZone::system)
+});
+
+pub(crate) fn time_zone() -> TimeZone {
+    LOCAL.clone()
+}
+
 /// Finds out the local time zone, which is remembered from then on.
 pub(crate) fn prepare() {
-    TimeZone::system();
+    LazyLock::force(&LOCAL);
 }
 
 /// Formats a time in the local time zone, to the minute.
@@ -15,11 +32,21 @@ pub(crate) fn local_time(time: Option<Timestamp>) -> String {
     time.map_or_else(
         || "unknown time".to_owned(),
         |time| {
-            time.to_zoned_datetime(TimeZone::system())
+            time.to_zoned_datetime(time_zone())
                 .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         },
     )
+}
+
+/// Says how long ago something was: "5 min ago", "7.5 h ago", "3 days ago".
+pub(crate) fn age(time: Timestamp, now: Timestamp) -> String {
+    let minutes = (now.as_second() - time.as_second()).max(0) / 60;
+    match minutes {
+        ..60 => format!("{minutes} min ago"),
+        60..2880 => format!("{}.{} h ago", minutes / 60, minutes % 60 / 6),
+        _ => format!("{} days ago", minutes / 1440),
+    }
 }
 
 /// Shortens a path inside the home folder to `~/...`.
@@ -106,6 +133,25 @@ pub(crate) fn size(bytes: u64) -> String {
 #[allow(clippy::unwrap_used, reason = "a failed setup should fail the test")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_age_can_be_compared_with_a_number_of_hours() {
+        let now = Timestamp::from_second(1_000_000_000).unwrap();
+        let ago = |minutes: i64| {
+            age(
+                Timestamp::from_second(1_000_000_000 - 60 * minutes).unwrap(),
+                now,
+            )
+        };
+        assert_eq!([ago(0), ago(59)], ["0 min ago", "59 min ago"]);
+        assert_eq!([ago(60), ago(12 * 60 + 30)], ["1.0 h ago", "12.5 h ago"]);
+        assert_eq!(
+            [ago(48 * 60 - 1), ago(48 * 60)],
+            ["47.9 h ago", "2 days ago"]
+        );
+        // Clocks can be a little apart.
+        assert_eq!(ago(-3), "0 min ago");
+    }
 
     #[test]
     fn excerpt_never_splits_a_character() {

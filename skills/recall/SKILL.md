@@ -11,10 +11,11 @@ Answer from what was said and done in earlier sessions.
 
 ## 1. Start with what is already here
 
-The question was looked up when this skill opened. If something was found, it is next to this text and says that session-recall has already looked it up. If there is nothing like that, begin with `session-recall recall <question>`. The first time, that can take a minute or two.
+The question was looked up when this skill opened. If something was found, it is next to this text and says that session-recall has already looked it up, or listed the sessions. If there is nothing like that, begin with `session-recall recall <question>`, or with `session-recall list` when the question is which sessions there are. The first time, that can take a minute or two.
 
 - When it holds the answer, answer right away. Running a command to see the same again only takes time.
 - The excerpts were picked by their words. Judge which ones are really about the question and pass over the others.
+- In a list of sessions, "unfinished" means that Claude had not completed its answer: it is still at work, or it was cut off.
 
 ## 2. Look further only when something is missing
 
@@ -25,7 +26,7 @@ The question was looked up when this skill opened. If something was found, it is
 | How a session ended | `session-recall read 7c1e09ab` |
 | Which files were changed, and what for | `session-recall files --project shop`, `session-recall files 7c1e09ab` |
 | When and why a file was changed | `session-recall files --path cart.rs` |
-| Which sessions there are, or one by its name | `session-recall list`, `session-recall list checkout work` |
+| Which sessions there are, or one by its name | `session-recall list --since 12h`, `session-recall list checkout work` |
 | Every message that has certain words | `session-recall search redirect rule` |
 
 - `--project <part of the path>` (`.` is the current folder), `--since 7d` and `--until 2026-12-31` narrow all of them except `read`.

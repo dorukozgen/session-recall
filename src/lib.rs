@@ -11,6 +11,7 @@ mod index;
 mod language;
 mod lines;
 mod list;
+mod pointer;
 mod query;
 mod question;
 mod read;
@@ -34,14 +35,20 @@ pub fn run(cli: &cli::Cli) -> Result<String> {
         let event = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
         return Ok(hook::run(&event));
     }
+    if let cli::Command::List(args) = &cli.command
+        && args.words.is_empty()
+    {
+        thread::spawn(text::prepare);
+        return list::run(&Store::open(&store::projects()?)?, args);
+    }
     let (store, saved) = open()?;
     let index = &mut Index::new(&store, saved);
     match &cli.command {
         cli::Command::Search(args) => search::run(index, args),
         cli::Command::Read(args) => read::run(index, args),
-        cli::Command::List(args) => list::run(index, args),
         cli::Command::Files(args) => files::run(index, args),
         cli::Command::Recall(args) => recall::run(index, args),
+        cli::Command::List(args) => list::find(index, args),
         cli::Command::Hook => Ok(String::new()),
         cli::Command::Warm => Ok(index::warm(index)),
     }

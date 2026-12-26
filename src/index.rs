@@ -23,7 +23,7 @@ use serde::Deserialize;
 use sonic_rs::LazyValue;
 
 use crate::changes::parse_changes;
-use crate::lines::{CHUNK, Line, for_each_line, scan};
+use crate::lines::{CHUNK, Line, for_each_line, read_exact_at, scan};
 use crate::store::{Session, Store};
 use crate::transcript::{Entry, Include, Speaker, parse_line};
 
@@ -32,9 +32,6 @@ const MAGIC: &[u8; 8] = b"srindex1";
 /// The index is written again once this much more has been looked at. Looking
 /// at less than this again takes no longer than writing would.
 const WORTH_SAVING: u64 = 1024 * 1024;
-/// How many of the last messages are in an outline. More than one, because what
-/// was typed while Claude was working is stored later than it was said.
-const OUTLINED: usize = 4;
 /// A part of a line is left out from this size on.
 const WORTH_SKIPPING: usize = 4096;
 /// Transcripts are told apart by samples of this many bytes: some spread over all
@@ -223,19 +220,24 @@ impl<'a> Index<'a> {
         self.visit_places(sessions, |record| record.places(wanted), visit)
     }
 
-    /// Calls `visit` on the few lines that tell what a session is: its titles,
-    /// the first request, the last answer and the last messages. Otherwise like
-    /// [`Self::visit`].
-    pub(crate) fn visit_outlines<'s, T, F>(
+    /// Calls `visit` on the first line of each session that holds something
+    /// wanted. Otherwise like [`Self::visit`].
+    pub(crate) fn visit_first<'s, T, F>(
         &mut self,
         sessions: &[&'s Session],
+        wanted: Kinds,
         visit: F,
     ) -> (Vec<Vec<T>>, Vec<&'s Session>)
     where
         T: Send,
         F: Fn(&Session, Line<'_>) -> Option<T> + Sync,
     {
-        self.visit_places(sessions, Record::outline, visit)
+        let first = |record: &Record| {
+            let mut places = record.places(wanted)?;
+            places.truncate(1);
+            Some(places)
+        };
+        self.visit_places(sessions, first, visit)
     }
 
     /// Calls `visit` on the last lines of a session that hold something wanted,
@@ -291,13 +293,6 @@ impl<'a> Index<'a> {
         read_places(session, &places[next.saturating_sub(1)..next], visit)?.pop()
     }
 
-    fn places(&mut self, session: &Session, wanted: Kinds) -> Option<Vec<Place>> {
-        let record = self.look_at_what_is_new(&[session]).pop().flatten();
-        let places = record.as_ref().and_then(|record| record.places(wanted));
-        self.keep(&[session], vec![record]);
-        places
-    }
-
     fn visit_places<'s, T, F>(
         &mut self,
         sessions: &[&'s Session],
@@ -351,6 +346,13 @@ impl<'a> Index<'a> {
         }
         self.keep(sessions, records);
         (found.into_iter().flatten().collect(), unreadable)
+    }
+
+    fn places(&mut self, session: &Session, wanted: Kinds) -> Option<Vec<Place>> {
+        let record = self.look_at_what_is_new(&[session]).pop().flatten();
+        let places = record.as_ref().and_then(|record| record.places(wanted));
+        self.keep(&[session], vec![record]);
+        places
     }
 
     /// Brings the records of the given sessions up to date and takes them out.
@@ -625,27 +627,6 @@ impl Record {
         self.unfinished = piece.unfinished.or(self.unfinished.take());
     }
 
-    /// Returns the places that tell what a session is, or `None` when the record is damaged.
-    fn outline(&self) -> Option<Vec<Place>> {
-        let mut places = self.places(Kinds::TITLE.and(Kinds::USER).and(Kinds::CLAUDE))?;
-        let is_title = |place: &Place| place.kinds.overlaps(Kinds::TITLE);
-        let mut left = places.iter().filter(|place| !is_title(place)).count();
-        // More messages than that can have been typed while Claude was working.
-        let is_answer = |place: &&Place| place.kinds.overlaps(Kinds::CLAUDE);
-        let last_answer = places.iter().rfind(is_answer).map(|place| place.offset);
-        let mut has_request = false;
-        places.retain(|place| {
-            if is_title(place) {
-                return true;
-            }
-            left -= 1;
-            let is_first_request = !has_request && place.kinds.overlaps(Kinds::USER);
-            has_request |= is_first_request;
-            is_first_request || left < OUTLINED || Some(place.offset) == last_answer
-        });
-        Some(places)
-    }
-
     /// Returns the places that hold something wanted, or `None` when the record is damaged.
     fn places(&self, wanted: Kinds) -> Option<Vec<Place>> {
         let mut places: Vec<Place> = self.unfinished.iter().cloned().collect();
@@ -842,24 +823,6 @@ fn read_place<'b>(
         line = line.strip_suffix(b"\n")?;
     }
     Some(line.trim_ascii_end())
-}
-
-#[cfg(unix)]
-fn read_exact_at(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<()> {
-    std::os::unix::fs::FileExt::read_exact_at(file, buffer, offset)
-}
-
-#[cfg(windows)]
-fn read_exact_at(file: &File, mut buffer: &mut [u8], mut offset: u64) -> io::Result<()> {
-    while !buffer.is_empty() {
-        let read = std::os::windows::fs::FileExt::seek_read(file, buffer, offset)?;
-        if read == 0 {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        buffer = &mut buffer[read..];
-        offset += read as u64;
-    }
-    Ok(())
 }
 
 /// A number that stands for the text before `end`.
@@ -1375,7 +1338,7 @@ mod tests {
     }
 
     #[test]
-    fn the_last_lines_and_the_outline_are_what_reading_everything_gives() {
+    fn the_last_lines_are_what_reading_everything_gives() {
         let home = Home::new();
         let path = home.transcript("a");
         append(
@@ -1410,25 +1373,6 @@ mod tests {
             assert_eq!(this.as_ref(), Some(messages[at]));
         }
 
-        let outline = index
-            .visit_outlines(&[session], read_entry)
-            .0
-            .pop()
-            .unwrap();
-        let outlined: Vec<&Entry> = outline.iter().filter(|entry| said(entry)).collect();
-        assert_eq!(outlined[0], messages[0]);
-        assert_eq!(outlined[1..], messages[messages.len() - OUTLINED..]);
-        assert_eq!(outline.len(), outlined.len() + 2, "and both titles");
-        // The last answer is among them, whatever was typed while Claude was working.
-        let typed = r#"{"type":"user","uuid":"q","timestamp":"2026-01-01T00:00:00Z","message":{"content":"and this"}}"#;
-        append(&path, &format!("{typed}\n").repeat(OUTLINED + 2));
-        let store = home.store();
-        let mut index = Index::new(&store, Saved::load_from(None));
-        let outline = index.visit_outlines(&[&store.sessions[0]], read_entry).0;
-        let last_answer = messages
-            .iter()
-            .rfind(|entry| is_from(entry, Speaker::Claude));
-        assert!(outline[0].contains(last_answer.unwrap()));
         // Changed behind the back of the index, it is read in full.
         let text = fs::read(&path).unwrap();
         fs::write(&path, [b"{}\n", &text[..text.len() - 3]].concat()).unwrap();
