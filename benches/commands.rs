@@ -28,6 +28,8 @@ use jiff::Timestamp;
 /// Each command runs once to warm up, and then this often.
 const RUNS: usize = 9;
 const SESSIONS: usize = 100;
+/// With less, the sessions are too short for what is checked.
+const LEAST_MEGABYTES: usize = 20;
 /// Tool calls for each request, and lines that hold neither messages nor tools.
 const TOOL_CALLS: usize = 25;
 const OTHER_LINES: usize = 28;
@@ -50,13 +52,20 @@ fn main() {
         .as_slice()
     {
         [] => bench_made_up(1000),
-        ["--size", megabytes] => bench_made_up(megabytes.parse().expect("--size takes megabytes")),
+        ["--size", size] => match size.parse() {
+            Ok(megabytes) if megabytes >= LEAST_MEGABYTES => bench_made_up(megabytes),
+            _ => stop(&format!(
+                "--size takes megabytes, at least {LEAST_MEGABYTES}"
+            )),
+        },
         ["--mine", words @ ..] if !words.is_empty() => bench_mine(words),
-        _ => {
-            eprintln!("usage: cargo bench [-- --size <megabytes> | -- --mine <words>...]");
-            std::process::exit(1);
-        }
+        _ => stop("usage: cargo bench [-- --size <megabytes> | -- --mine <words>...]"),
     }
+}
+
+fn stop(message: &str) {
+    eprintln!("{message}");
+    std::process::exit(1);
 }
 
 fn bench_made_up(megabytes: usize) {
