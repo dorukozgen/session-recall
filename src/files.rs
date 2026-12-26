@@ -14,7 +14,7 @@ use crate::cli::{FilesArgs, Scope};
 use crate::index::{Index, Kinds};
 use crate::query::fold;
 use crate::redact::clean;
-use crate::store::{Session, Store, warn_unreadable};
+use crate::store::{Session, warn_unreadable};
 use crate::text::{count, excerpt, home_relative, local_time, short, size};
 use crate::transcript::{Entry, Include, Message, Speaker, Title, parse_line};
 
@@ -48,15 +48,15 @@ struct Group<'a> {
     requests: Vec<Request>,
 }
 
-pub(crate) fn run(store: &Store, args: &FilesArgs) -> Result<String> {
+pub(crate) fn run(index: &mut Index<'_>, args: &FilesArgs) -> Result<String> {
     let started = Instant::now();
     let mut sessions = match &args.session {
-        Some(id) => vec![store.resolve(id)?],
-        None => store.select(&args.scope)?,
+        Some(id) => vec![index.store.resolve(id)?],
+        None => index.store.select(&args.scope)?,
     };
     // A fork repeats what came before it; the session that is older keeps it.
     sessions.sort_by_key(|session| session.modified);
-    let (found, bytes) = load(&mut Index::open(store), &sessions);
+    let (found, bytes) = load(index, &sessions);
 
     let mut seen = HashSet::new();
     let mut groups: Vec<Group<'_>> = sessions
@@ -104,10 +104,10 @@ fn load(index: &mut Index<'_>, sessions: &[&Session]) -> (Vec<Vec<Found>>, u64) 
     let subagent_sessions: Vec<&Session> = subagents.iter().map(|(_, session)| session).collect();
 
     let wanted = Kinds::TITLE.and(Kinds::USER).and(Kinds::CHANGE);
-    let (mut found, unreadable) = index.visit(sessions, wanted, |_, line| read_line(line));
+    let (mut found, unreadable) = index.visit(sessions, wanted, |_, line| read_line(line.text));
     warn_unreadable(&unreadable);
     let (changed, unreadable) = index.visit(&subagent_sessions, Kinds::CHANGE, |_, line| {
-        parse_changes(line).map(Found::Changed)
+        parse_changes(line.text).map(Found::Changed)
     });
     warn_unreadable(&unreadable);
     for ((index, _), changed) in subagents.iter().zip(changed) {

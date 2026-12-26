@@ -1,4 +1,4 @@
-//! Reads transcripts line by line, in parallel or from either end.
+//! Reads transcripts line by line, in parallel.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -13,8 +13,6 @@ use crate::store::Session;
 pub(crate) const CHUNK: u64 = 16 * 1024 * 1024;
 /// How much is read at a time. The buffer only grows for a line that is longer.
 const BLOCK: usize = 512 * 1024;
-/// How much of a file's end or start is tried first, before four times as much.
-const FIRST_TRY: u64 = 32 * 1024;
 
 /// A line of a transcript and where it is.
 #[derive(Debug, Clone, Copy)]
@@ -35,7 +33,7 @@ pub(crate) struct Line<'a> {
 pub(crate) fn scan<'a, T, F>(sessions: &[&'a Session], visit: F) -> (Vec<Vec<T>>, Vec<&'a Session>)
 where
     T: Send,
-    F: Fn(&Session, &[u8]) -> Option<T> + Sync,
+    F: Fn(&Session, Line<'_>) -> Option<T> + Sync,
 {
     let chunks: Vec<(usize, u64, u64)> = sessions
         .iter()
@@ -51,7 +49,7 @@ where
             let session = sessions[index];
             let mut found = Vec::new();
             let read = for_each_line(&session.path, start, end, |line| {
-                found.extend(visit(session, line.text));
+                found.extend(visit(session, line));
             });
             (index, read.map(|()| found))
         })
@@ -70,48 +68,6 @@ where
         }
     }
     (collected, unreadable)
-}
-
-/// Collects from the end of a transcript, reading further back until it is enough.
-///
-/// Returns what was collected, in file order, and whether that is from the whole file.
-pub(crate) fn read_end<T>(
-    session: &Session,
-    visit: impl Fn(&[u8]) -> Option<T>,
-    is_enough: impl Fn(&[T]) -> bool,
-) -> io::Result<(Vec<T>, bool)> {
-    let mut length = FIRST_TRY;
-    loop {
-        let start = session.len.saturating_sub(length);
-        let mut found = Vec::new();
-        for_each_line(&session.path, start, session.len, |line| {
-            found.extend(visit(line.text));
-        })?;
-        if start == 0 || is_enough(&found) {
-            return Ok((found, start == 0));
-        }
-        length = length.saturating_mul(4);
-    }
-}
-
-/// Finds the first line that `visit` takes, reading no more of the file than needed.
-pub(crate) fn read_start<T>(
-    session: &Session,
-    visit: impl Fn(&[u8]) -> Option<T>,
-) -> io::Result<Option<T>> {
-    let mut end = FIRST_TRY;
-    loop {
-        let mut found = None;
-        for_each_line(&session.path, 0, end.min(session.len), |line| {
-            if found.is_none() {
-                found = visit(line.text);
-            }
-        })?;
-        if found.is_some() || end >= session.len {
-            return Ok(found);
-        }
-        end = end.saturating_mul(4);
-    }
 }
 
 /// Visits the lines that begin in `start..end`, following the last one past `end`.
@@ -193,7 +149,6 @@ fn length_between(start: usize, end: usize) -> u64 {
 #[allow(clippy::unwrap_used, reason = "a failed setup should fail the test")]
 mod tests {
     use std::fs;
-    use std::time::SystemTime;
 
     use super::*;
 
@@ -227,35 +182,5 @@ mod tests {
         let mut seen = Vec::new();
         for_each_line(&path, 0, u64::MAX, |line| seen.push(line.text.len())).unwrap();
         assert_eq!(seen, lengths);
-    }
-
-    #[test]
-    fn the_ends_of_a_file_are_read_only_as_far_as_needed() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.jsonl");
-        let lines: Vec<String> = (0..20_000).map(|n| format!("{n:0>60}")).collect();
-        fs::write(&path, lines.join("\n")).unwrap();
-        let session = Session {
-            id: "a".into(),
-            project: "p".into(),
-            len: fs::metadata(&path).unwrap().len(),
-            modified: SystemTime::now(),
-            path,
-        };
-        let number = |line: &[u8]| std::str::from_utf8(line).ok()?.parse::<usize>().ok();
-
-        let (found, is_whole) = read_end(&session, number, |found| found.len() >= 5000).unwrap();
-        assert!(!is_whole && (5000..20_000).contains(&found.len()));
-        assert_eq!(found, (20_000 - found.len()..20_000).collect::<Vec<_>>());
-        let (found, is_whole) = read_end(&session, number, |_| false).unwrap();
-        assert!(is_whole && found.len() == 20_000);
-
-        let at_least = |least| move |line: &[u8]| number(line).filter(|&n| n >= least);
-        assert_eq!(read_start(&session, at_least(3)).unwrap(), Some(3));
-        assert_eq!(
-            read_start(&session, at_least(19_999)).unwrap(),
-            Some(19_999)
-        );
-        assert_eq!(read_start(&session, at_least(20_000)).unwrap(), None);
     }
 }

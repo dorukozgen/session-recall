@@ -8,9 +8,9 @@ use anyhow::{Context, Result, bail};
 
 use crate::cli::ReadArgs;
 use crate::index::{Index, Kinds};
-use crate::lines::read_end;
+use crate::lines::Line;
 use crate::redact::clean;
-use crate::store::{Session, Store};
+use crate::store::Session;
 use crate::text::{count, local_time, short, truncate};
 use crate::transcript::{Entry, Include, Message, parse_line};
 
@@ -19,16 +19,16 @@ const MESSAGE_LIMIT: usize = 1500;
 /// The message that was asked for gets more room.
 const TARGET_LIMIT: usize = 8000;
 
-pub(crate) fn run(store: &Store, args: &ReadArgs) -> Result<String> {
+pub(crate) fn run(index: &mut Index<'_>, args: &ReadArgs) -> Result<String> {
     let include = Include {
         tools: args.tools,
         summaries: false,
     };
     let Some((session_id, message_id)) = args.reference.split_once(':') else {
-        return show_end(store.resolve(&args.reference)?, include, args);
+        return show_end(index, index.store.resolve(&args.reference)?, include, args);
     };
-    let session = store.resolve(session_id)?;
-    let messages = load(store, session, include)?;
+    let session = index.store.resolve(session_id)?;
+    let messages = load(index, session, include)?;
     if let Some(target) = position(&messages, message_id)? {
         return Ok(show_around(session, &messages, target, args));
     }
@@ -37,23 +37,30 @@ pub(crate) fn run(store: &Store, args: &ReadArgs) -> Result<String> {
         tools: true,
         summaries: true,
     };
-    let messages = load(store, session, include)?;
+    let messages = load(index, session, include)?;
     match position(&messages, message_id)? {
         Some(target) => Ok(show_around(session, &messages, target, args)),
         None => bail!("no message {message_id} in session {}", session.short_id()),
     }
 }
 
-/// Shows the last messages, without reading a long session from its start.
-fn show_end(session: &Session, include: Include, args: &ReadArgs) -> Result<String> {
+/// Shows the last messages.
+fn show_end(
+    index: &mut Index<'_>,
+    session: &Session,
+    include: Include,
+    args: &ReadArgs,
+) -> Result<String> {
     let wanted = args.before.saturating_add(args.after).max(1);
-    let (messages, is_whole) = read_end(
-        session,
-        |line| message(line, include),
-        // One more than is shown tells whether there are earlier ones.
-        |found| found.iter().map(|m| &m.id).collect::<HashSet<_>>().len() > wanted,
-    )
-    .with_context(|| format!("cannot read {}", session.path.display()))?;
+    let (messages, is_whole) = index
+        .visit_last(
+            session,
+            kinds(include),
+            |_, line| message(line.text, include),
+            // One more than is shown tells whether there are earlier ones.
+            |found| found.iter().map(|m| &m.id).collect::<HashSet<_>>().len() > wanted,
+        )
+        .with_context(|| format!("cannot read {}", session.path.display()))?;
     let messages = without_repeats(messages);
     if messages.is_empty() {
         bail!("session {} has no messages", session.short_id());
@@ -76,20 +83,24 @@ fn show_around(session: &Session, messages: &[Message], target: usize, args: &Re
     render(session, messages, start..end, Some(target), &place, args)
 }
 
-fn load(store: &Store, session: &Session, include: Include) -> Result<Vec<Message>> {
-    let mut wanted = Kinds::USER.and(Kinds::CLAUDE);
-    if include.tools {
-        wanted = wanted.and(Kinds::TOOL);
-    }
-    if include.summaries {
-        wanted = wanted.and(Kinds::SUMMARY);
-    }
-    let mut index = Index::open(store);
-    let (mut found, unreadable) = index.visit(&[session], wanted, |_, line| message(line, include));
+fn load(index: &mut Index<'_>, session: &Session, include: Include) -> Result<Vec<Message>> {
+    let read = |_: &Session, line: Line<'_>| message(line.text, include);
+    let (mut found, unreadable) = index.visit(&[session], kinds(include), read);
     if !unreadable.is_empty() {
         bail!("cannot read {}", session.path.display());
     }
     Ok(without_repeats(found.pop().unwrap_or_default()))
+}
+
+fn kinds(include: Include) -> Kinds {
+    let mut kinds = Kinds::USER.and(Kinds::CLAUDE);
+    if include.tools {
+        kinds = kinds.and(Kinds::TOOL);
+    }
+    if include.summaries {
+        kinds = kinds.and(Kinds::SUMMARY);
+    }
+    kinds
 }
 
 fn message(line: &[u8], include: Include) -> Option<Message> {

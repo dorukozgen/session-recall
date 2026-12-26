@@ -21,7 +21,7 @@ The question was looked up when this skill opened. If something was found, it is
 | What is missing | Command |
 |---|---|
 | Any result, or a better one: ask in other words, or in the language it was talked about | `session-recall recall coupon field in the cart` |
-| The conversation around an excerpt | `session-recall read 7c1e09ab:5d20f3aa --after 20` |
+| The rest of an excerpt, or the conversation around it | `session-recall read 7c1e09ab:5d20f3aa --after 20` |
 | How a session ended | `session-recall read 7c1e09ab` |
 | Which files were changed, and what for | `session-recall files --project shop`, `session-recall files 7c1e09ab` |
 | When and why a file was changed | `session-recall files --path cart.rs` |

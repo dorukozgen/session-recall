@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
@@ -686,12 +687,56 @@ fn recall_needs_only_some_of_the_words() {
     assert!(out.starts_with("3 sessions, "), "{out}");
     assert!(out.contains("/work/shop  \"Checkout bug\""), "{out}");
     assert!(
-        out.contains("cccccccc:c2000000\n    The 301 redirect turns it into a GET."),
+        out.contains("cccccccc:c2000000\n    (asked: the POST from the checkout form gets lost on www)\n    The 301 redirect turns it into a GET."),
         "{out}"
     );
     assert!(out.contains("      then user: yes, make it 308\n"), "{out}");
     assert!(!out.contains("sourdough"), "{out}");
     assert!(out.contains("In no past conversation: staging"), "{out}");
+}
+
+#[test]
+fn recall_shows_what_came_of_a_message() {
+    let home = home_with_decisions();
+    let say = |kind: &str, n: usize, text: &str| {
+        let time = format!("2026-12-12T10:{n:02}:00.000Z");
+        message(kind, &format!("d{n:07}"), &time, "/work/orchard", text)
+    };
+    let long = format!(
+        "{} The walnut trees need a fence. {}",
+        "so ".repeat(200),
+        "and ".repeat(200)
+    );
+    home.write(
+        "-work-orchard",
+        "dddddddd-0000-4000-8000-000000000004",
+        &[
+            say("user", 1, "what does the walnut need?"),
+            say("assistant", 2, "Let me look at the soil first."),
+            say("assistant", 3, &long),
+            say("assistant", 4, "Now I measure the distance."),
+            say("assistant", 5, "In the end two metres of wire are enough."),
+            say("user", 6, "good, order the wire"),
+            say("assistant", 7, "I open the shop."),
+            say("assistant", 8, "The wire is ordered."),
+        ],
+    );
+    let out = home.run(&["recall", "walnut", "trees", "fence"]);
+    // All of a long message, the last answer, and what the user said to that.
+    assert!(
+        out.contains(&long.split_whitespace().collect::<Vec<_>>().join(" ")),
+        "{out}"
+    );
+    let outcome = "      then claude: In the end two metres of wire are enough.\n      \
+                   then user: good, order the wire\n";
+    assert!(out.contains(outcome), "{out}");
+    assert!(!out.contains("measure the distance"), "{out}");
+
+    // After the last answer comes what the user asked for next, and its last answer.
+    let out = home.run(&["recall", "two", "metres", "wire", "enough"]);
+    let outcome = "      then user: good, order the wire\n      \
+                   then claude: The wire is ordered.\n";
+    assert!(out.contains(outcome), "{out}");
 }
 
 #[test]
@@ -784,7 +829,7 @@ fn the_hook_stays_silent_otherwise() {
     let home = home_with_decisions();
     for text in [
         "add a redirect for www",
-        "what did we decide about the kubernetes cluster?",
+        "did we change the kubernetes cluster?",
         "/session-recall:recall which redirect did we use",
         "<task-notification>which redirect did we decide on for www</task-notification>",
         &format!(
@@ -803,6 +848,57 @@ fn the_hook_stays_silent_otherwise() {
         r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#,
     ] {
         assert_eq!(home.hook(event), "", "{event}");
+    }
+}
+
+#[test]
+fn the_hook_says_when_nothing_fits_what_was_clearly_asked_for() {
+    let home = home_with_decisions();
+    let out = home.send("new", "what did we decide about the kubernetes cluster?");
+    let note = "All 3 sessions were looked through, and the best match holds 0% of what";
+    assert!(out.contains(note), "{out}");
+    assert!(
+        out.contains("In no past conversation: kubernetes, cluster"),
+        "{out}"
+    );
+
+    let out = home.send(
+        "new",
+        "do you remember the redirect of the kubernetes cluster in frankfurt?",
+    );
+    assert!(out.contains("sessions were looked through"), "{out}");
+    assert!(
+        out.contains("In no past conversation: kubernetes, cluster, frankfurt"),
+        "{out}"
+    );
+    assert!(
+        out.contains("A 308 redirect for www keeps the method."),
+        "{out}"
+    );
+    // Where something fits well there is nothing to say about it.
+    let out = home.send("new", "Which redirect did we decide on for www?");
+    assert!(!out.contains("looked through"), "{out}");
+}
+
+#[test]
+fn a_new_session_has_everything_looked_at_in_the_background() {
+    let home = home_with_a_long_session();
+    // The index is there, and nothing beside it that says it is being made.
+    let is_ready = || {
+        let versions = fs::read_dir(home.0.path().join("cache/session-recall"));
+        let versions = versions.into_iter().flatten().flatten();
+        let files = versions.flat_map(|version| fs::read_dir(version.path()).unwrap().flatten());
+        let names: Vec<_> = files.map(|file| file.file_name()).collect();
+        let [name] = &names[..] else { return false };
+        name.to_string_lossy().starts_with("index-")
+    };
+    let start = r#"{"hook_event_name":"SessionStart","session_id":"new","source":"startup"}"#;
+    assert!(!is_ready());
+    assert_eq!(home.hook(start), "");
+    let begun = Instant::now();
+    while !is_ready() {
+        assert!(begun.elapsed().as_secs() < 10, "there is still no index");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -865,6 +961,10 @@ fn going_on_in_a_new_session_shows_how_the_last_one_ended() {
     );
     // In a session that is under way, it means that session.
     assert_eq!(home.send(ALPHA, "Let's continue where we left off"), "");
+    let from_the_app =
+        "The app was quit during the redirect work. Please continue from where you left off.";
+    assert_eq!(home.send(ALPHA, from_the_app), "");
+    assert!(home.send("new", from_the_app).contains("308"));
 }
 
 #[test]
@@ -1004,8 +1104,8 @@ fn the_best_match_is_shown_even_when_others_are_newer() {
         )],
     );
     let newer: Vec<String> = std::iter::once(title("walnut depot"))
-        .chain((0..9).map(|n| {
-            let id = format!("b{n}000000");
+        .chain((0..12).map(|n| {
+            let id = format!("b{n:x}000000");
             message(
                 "user",
                 &id,

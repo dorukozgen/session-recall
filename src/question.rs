@@ -9,8 +9,16 @@ use std::sync::LazyLock;
 
 use crate::query::{can_hold, fold, word_starts};
 
-/// What a word counts for when only its beginning is there: "planned" for "planning".
-const PARTIAL: f64 = 0.6;
+// The numbers here and in `recall` are those that found the right exchange most
+// often, for questions like the ones people ask. `docs/benchmarks.md` says how.
+
+/// What a word counts for with another ending: "sessions" for "session".
+const OTHER_ENDING: f64 = 0.8;
+/// What it counts for when only its beginning is there: "planner" for "planning".
+const BEGINNING: f64 = 0.3;
+/// How much less it counts the longer the word is that it begins: "plan" for
+/// "planetarium".
+const LONGER: f64 = 0.4;
 /// More words than this do not make a question clearer.
 const MOST_TERMS: usize = 32;
 /// A history with fewer messages is weighed as if it had this many.
@@ -25,16 +33,22 @@ pub(crate) struct Topic {
 
 struct Term {
     word: String,
-    /// The beginning that other forms of the word share.
-    stem: String,
+    /// The word without its ending: "oturum" for "oturumlarini".
+    root: String,
+    /// Whether the root is short of a letter that is not the same in all forms:
+    /// "kitap", but "kitabi".
+    is_open: bool,
+    /// The beginning that other forms of the word share in most languages.
+    beginning: String,
 }
 
 /// Where a word of the topic is in a text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Spot {
     at: usize,
     term: usize,
-    is_whole: bool,
+    /// How much the word there is like the one asked for, from 0 to 1.
+    likeness: f64,
 }
 
 /// How much each word of the topic counts for.
@@ -57,7 +71,7 @@ impl Topic {
             let word = word.split(['\'', '’']).next().unwrap_or(word);
             let word = word.trim_matches(|c: char| !c.is_alphanumeric());
             // "kaydetmistik" is about "kaydet", the ending only points to the past.
-            let mut endings = POINTS_BACK.iter();
+            let mut endings = POINTS_BACK.split_whitespace();
             let word = endings
                 .find_map(|ending| word.strip_suffix(ending))
                 .unwrap_or(word);
@@ -72,19 +86,22 @@ impl Topic {
 
     /// Tells whether a folded line of JSON can hold any word of the topic.
     pub(crate) fn may_be_in(&self, folded: &[u8]) -> bool {
-        self.terms.iter().any(|term| can_hold(folded, &term.stem))
+        self.terms
+            .iter()
+            .any(|term| can_hold(folded, term.shortest()))
     }
 
     /// Finds where the words are, in the order of the folded text.
     pub(crate) fn spots(&self, folded: &str) -> Vec<Spot> {
         let mut spots: Vec<Spot> = Vec::new();
-        for (term, Term { word, stem }) in self.terms.iter().enumerate() {
-            let starts = word_starts(folded, stem).take(MOST_SPOTS);
-            spots.extend(starts.map(|at| Spot {
+        for (number, term) in self.terms.iter().enumerate() {
+            let starts = word_starts(folded, term.shortest());
+            let found = starts.map(|at| Spot {
                 at,
-                term,
-                is_whole: folded[at..].starts_with(word.as_str()),
-            }));
+                term: number,
+                likeness: term.likeness(&folded[at..]),
+            });
+            spots.extend(found.filter(|spot| spot.likeness > 0.0).take(MOST_SPOTS));
         }
         spots.sort_unstable_by_key(|spot| spot.at);
         spots
@@ -109,10 +126,10 @@ impl Topic {
         let total = number(total.max(SHORT_HISTORY));
         let rarity = |holding: usize| (1.0 + total / (number(holding) + 0.5)).ln();
         let rarest = rarity(0);
-        let weights = holding.into_iter();
         Weights(
-            weights
-                .map(|holding| (rarity(holding) / rarest).powi(2))
+            holding
+                .into_iter()
+                .map(|holding| rarity(holding) / rarest)
                 .collect(),
         )
     }
@@ -132,6 +149,7 @@ impl Term {
     fn new(word: &str) -> Self {
         let length = word.chars().count();
         let has_forms = length > 4 && word.chars().all(char::is_alphabetic);
+        let (root, is_open) = if has_forms { root(word) } else { (word, false) };
         let kept = if has_forms {
             (length * 3).div_ceil(5).max(4)
         } else {
@@ -139,9 +157,69 @@ impl Term {
         };
         Self {
             word: word.to_owned(),
-            stem: word.chars().take(kept).collect(),
+            root: root.to_owned(),
+            is_open,
+            beginning: word.chars().take(kept).collect(),
         }
     }
+
+    /// What every form of the word begins with.
+    fn shortest(&self) -> &str {
+        if self.root.len() < self.beginning.len() {
+            &self.root
+        } else {
+            &self.beginning
+        }
+    }
+
+    /// Says how much the word at the start of a folded text is like this one, from 0 to 1.
+    fn likeness(&self, text: &str) -> f64 {
+        let end = text.find(|c: char| !c.is_alphanumeric());
+        let there = &text[..end.unwrap_or(text.len())];
+        let likeness = if text.starts_with(&self.word) {
+            // A name such as "pool.ts" is longer than the word that is there.
+            let asked = self.word.chars().count();
+            let there = there.chars().count().max(asked);
+            1.0 - LONGER * (1.0 - number(asked) / number(there))
+        } else if there.starts_with(&self.beginning) {
+            BEGINNING
+        } else {
+            0.0
+        };
+        let ending = there.strip_prefix(self.root.as_str());
+        if ending.is_some_and(|ending| self.can_end_in(ending)) {
+            likeness.max(OTHER_ENDING)
+        } else {
+            likeness
+        }
+    }
+
+    /// Tells whether the root and this are a form of the word.
+    fn can_end_in(&self, ending: &str) -> bool {
+        let is_ending = |ending: &str| ending.is_empty() || ENDINGS.contains(ending);
+        let mut after_a_letter = ending.chars();
+        after_a_letter.next();
+        is_ending(ending) || self.is_open && is_ending(after_a_letter.as_str())
+    }
+}
+
+/// Takes the longest ending off a folded word.
+///
+/// Also tells whether a letter went with it that changes before some endings.
+fn root(word: &str) -> (&str, bool) {
+    let cuts = word.char_indices().map(|(at, _)| at).skip(3);
+    let forms = cuts.map(|at| word.split_at(at));
+    for (root, ending) in forms.filter(|(_, ending)| ENDINGS.contains(ending)) {
+        // A single letter is too often part of the word itself.
+        if ending.len() == 1 && root.chars().nth(3).is_none() {
+            continue;
+        }
+        let changes = root.chars().nth(4).is_some()
+            && root.ends_with(['b', 'c', 'd', 'g'])
+            && ending.starts_with(['a', 'e', 'i', 'u']);
+        return (&root[..root.len() - usize::from(changes)], changes);
+    }
+    (word, false)
 }
 
 impl Weights {
@@ -151,38 +229,41 @@ impl Weights {
         self.0.iter().sum()
     }
 
-    /// Says how much of the topic is in a text, from 0 to 1.
-    pub(crate) fn share(&self, spots: &[Spot]) -> f64 {
-        self.heaviest(spots, usize::MAX).0
+    /// Says how much of the topic is in some texts together, from 0 to 1.
+    pub(crate) fn share<'a>(&self, spots: impl IntoIterator<Item = &'a Spot>) -> f64 {
+        let mut found = vec![0.0_f64; self.0.len()];
+        for spot in spots {
+            found[spot.term] = found[spot.term].max(spot.likeness);
+        }
+        let held = found
+            .iter()
+            .zip(&self.0)
+            .map(|(likeness, weight)| likeness * weight);
+        held.sum::<f64>() / self.sum()
     }
 
     /// Finds the stretch of at most `window` bytes that holds the most.
     ///
     /// Returns its share of the topic and where its middle is.
     pub(crate) fn heaviest(&self, spots: &[Spot], window: usize) -> (f64, usize) {
-        let mut counts = vec![[0_usize; 2]; self.0.len()];
-        let value = |counts: &[[usize; 2]], term: usize| match counts[term] {
-            [0, 0] => 0.0,
-            [_, 0] => PARTIAL * self.0[term],
-            [_, _] => self.0[term],
-        };
-        let mut first = 0;
-        let mut weight = 0.0;
         let mut best = (0.0, 0);
-        for spot in spots {
-            weight -= value(&counts, spot.term);
-            counts[spot.term][usize::from(spot.is_whole)] += 1;
-            weight += value(&counts, spot.term);
-            while spot.at - spots[first].at > window {
-                let gone = spots[first];
-                weight -= value(&counts, gone.term);
-                counts[gone.term][usize::from(gone.is_whole)] -= 1;
-                weight += value(&counts, gone.term);
-                first += 1;
-            }
-            // More than a rounding error better.
-            if weight > best.0 + 1e-9 {
-                best = (weight, spots[first].at.midpoint(spot.at));
+        let mut found = vec![0.0_f64; self.0.len()];
+        for (index, first) in spots.iter().enumerate() {
+            found.fill(0.0);
+            let mut weight = 0.0;
+            for spot in spots[index..]
+                .iter()
+                .take_while(|spot| spot.at - first.at <= window)
+            {
+                let better = spot.likeness - found[spot.term];
+                if better > 0.0 {
+                    found[spot.term] = spot.likeness;
+                    weight += better * self.0[spot.term];
+                    // More than a rounding error better.
+                    if weight > best.0 + 1e-9 {
+                        best = (weight, first.at.midpoint(spot.at));
+                    }
+                }
             }
         }
         (best.0 / self.sum(), best.1)
@@ -190,19 +271,40 @@ impl Weights {
 }
 
 #[expect(clippy::cast_precision_loss, reason = "only compared with each other")]
-fn number(count: usize) -> f64 {
+pub(crate) fn number(count: usize) -> f64 {
     count as f64
 }
 
-/// Turkish endings that say "we had", "I had" and "you had" done something.
-const POINTS_BACK: [&str; 6] = ["mistik", "mistim", "mistin", "mustuk", "mustum", "mustun"];
+/// Turkish endings that say somebody "had" done something.
+const POINTS_BACK: &str = "mistik mistim mistin misti mistiniz mislardi mislerdi \
+     mustuk mustum mustun mustu mustunuz muslardi muslerdi";
+
+/// Endings that make another form of the same word, in Turkish and English. In
+/// Turkish a word seldom comes without one, and often with several.
+static ENDINGS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    "lar ler lari leri larin lerin larini lerini larinin lerinin lara lere larina lerine larda \
+     lerde larinda lerinde lardan lerden larindan lerinden larla lerle lariyla leriyle lardaki \
+     lerdeki larindaki lerindeki larimiz lerimiz larimizi lerimizi lariniz leriniz \
+     i u yi yu si su ini unu sini sunu in un nin nun inin unun sinin sunun \
+     a e ya ye na ne ina ine una une sina sine suna sune \
+     da de ta te nda nde inda inde unda unde sinda sinde sunda sunde \
+     dan den tan ten ndan nden indan inden undan unden sindan sinden sundan sunden \
+     la le yla yle iyla iyle uyla uyle siyla siyle suyla suyle \
+     daki deki taki teki indaki indeki undaki undeki sindaki sindeki sundaki sundeki \
+     im um imiz umuz imizi umuzu iniz unuz \
+     iyor uyor iyordu uyordu iyordum iyordun iyorduk uyorduk miyordu muyordu mak mek acak ecek \
+     acagi ecegi digi dugu tigi tugu digini dugunu tigini tugunu diginiz \
+     s es ed ing"
+        .split_whitespace()
+        .collect()
+});
 
 /// Words that say nothing about a topic, in English and Turkish, with accents dropped.
 static COMMON: LazyLock<HashSet<&str>> = LazyLock::new(|| {
     "a about after again agree agreed all also am an and any are as at back be because been \
      before but by can carry chat choose chose chosen continue continuing conversation could \
      decide decided decision did discuss discussed do does doing don done down each earlier \
-     for from get go going got had has have he her here him his how if in into is it its just \
+     ever for from get go going got had has have he her here him his how if in into is it its just \
      keep know last leave left let like ll made make may me mean meant mention mentioned more \
      most my no not now of off on one only or other our out over past pick please previous \
      previously re recall remember remind resume said same say session sessions settle \
@@ -221,7 +323,12 @@ static COMMON: LazyLock<HashSet<&str>> = LazyLock::new(|| {
      olarak oldu olsun olur on ona once onceki onlar onu onun orada oturum oturumda oturumu \
      oturumun oyle peki sadece sana sec secmis secti sectik sefer sen senin sey seyi seyler \
      simdi sohbet son sonra sor soyle su sunu tamam tekrar tum tut var varmis ve ver veya ya \
-     yani yap yapalim yaptigimiz yaptik yaz yer yerde yerden yeri yine yok zaten"
+     yani yap yapalim yaptigimiz yaptik yaz yer yerde yerden yeri yine yok yoktu zaten \
+     vardi kac kaca kacinci kacta tane tanesi olay olayi olayina olayini mesele meselesi mevzu \
+     mevzusu isi isin isinde isine isini isiyle isler isleri sira sirada hangileri hangisi \
+     nereler nerelere nereyi kimden kime kimi kimin \
+     midir misiniz miydi miydik miydim miydin miydiniz miyim miyiz mudur musunuz muydu muyduk \
+     muydum muydun muydunuz muyum muyuz"
         .split_whitespace()
         .collect()
 });
@@ -273,16 +380,43 @@ mod tests {
 
     #[test]
     fn other_forms_of_a_word_count_for_less() {
-        let topic = Topic::of("planning coupon").unwrap();
-        let weights = Weights(vec![1.0, 1.0]);
-        let share = |text: &str| weights.share(&topic.spots(text));
-        assert!((share("planning the coupon") - 1.0).abs() < 1e-9);
-        assert!((share("planned the coupons") - 0.8).abs() < 1e-9);
-        assert!(
-            (share("the plan") - 0.0).abs() < 1e-9,
-            "too short to be the same word"
-        );
-        assert!(share("nothing").abs() < 1e-9);
+        let like = |asked: &str, text: &str| Term::new(asked).likeness(text);
+        let is = |likeness: f64, expected: f64| (likeness - expected).abs() < 1e-9;
+        assert!(is(like("coupon", "coupon in the cart"), 1.0));
+        assert!(is(like("coupon", "coupons"), 1.0 - LONGER / 7.0));
+        assert!(is(like("plan", "planetarium"), 1.0 - LONGER * 7.0 / 11.0));
+        assert!(is(like("pool.ts:88", "pool.ts:88 fails"), 1.0));
+        for (asked, there) in [
+            ("oturumlarini", "oturum"),
+            ("oturumlarini", "oturumdaki"),
+            ("sunucularda", "sunucuya"),
+            ("kitabini", "kitap"),
+            ("kitabini", "kitaplari"),
+            ("debugging", "debug"),
+            ("redirects", "redirected"),
+        ] {
+            assert!(is(like(asked, there), OTHER_ENDING), "{asked} {there}");
+        }
+        assert!(is(like("planning", "planner"), BEGINNING));
+        assert!(is(like("oturumlarini", "oturumsuzluk"), 0.0));
+        assert!(is(like("planning", "plan"), 0.0));
+    }
+
+    #[test]
+    fn endings_are_only_taken_off_words_that_stay_long_enough() {
+        for (word, expected) in [
+            ("oturumlarini", ("oturum", false)),
+            ("ekranindaki", ("ekran", false)),
+            ("dosyasini", ("dosya", false)),
+            ("bagimliligini", ("bagimlili", true)),
+            ("veri", ("veri", false)),
+            ("masada", ("masa", false)),
+            ("cart", ("cart", false)),
+            ("the", ("the", false)),
+            ("", ("", false)),
+        ] {
+            assert_eq!(root(word), expected, "{word}");
+        }
     }
 
     #[test]

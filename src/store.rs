@@ -12,6 +12,17 @@ use crate::query::fold;
 use crate::redact::clean;
 use crate::text::{home_relative, short};
 
+/// Finds the folder that has a folder for every project.
+pub(crate) fn projects() -> Result<PathBuf> {
+    let config = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::home_dir()
+            .context("cannot find the home folder")?
+            .join(".claude"),
+    };
+    Ok(config.join("projects"))
+}
+
 /// The folder where Claude Code keeps its sessions.
 #[derive(Debug)]
 pub(crate) struct Store {
@@ -40,17 +51,8 @@ impl Session {
 }
 
 impl Store {
-    pub(crate) fn open() -> Result<Self> {
-        let config = match std::env::var_os("CLAUDE_CONFIG_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => std::env::home_dir()
-                .context("cannot find the home folder")?
-                .join(".claude"),
-        };
-        Self::open_at(&config.join("projects"))
-    }
-
-    pub(crate) fn open_at(projects: &Path) -> Result<Self> {
+    /// Lists the sessions in the folder of all projects.
+    pub(crate) fn open(projects: &Path) -> Result<Self> {
         let folders = fs::read_dir(projects)
             .with_context(|| format!("cannot read sessions in {}", projects.display()))?;
         let mut sessions = Vec::new();
@@ -61,11 +63,8 @@ impl Store {
                 continue;
             };
             let project = folder.file_name().to_string_lossy().into_owned();
-            sessions.extend(
-                files
-                    .flatten()
-                    .filter_map(|file| Session::from_file(&file, &project)),
-            );
+            let files = files.flatten();
+            sessions.extend(files.filter_map(|file| Session::from_file(&file, &project)));
         }
         Ok(Self {
             projects: projects.to_owned(),
