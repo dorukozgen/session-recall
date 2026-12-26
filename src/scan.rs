@@ -1,12 +1,13 @@
 //! Finds transcripts and reads them in parallel.
 
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
+use memchr::memchr;
 use rayon::prelude::*;
 
 use crate::cli::Scope;
@@ -16,6 +17,8 @@ use crate::text::{home_relative, short};
 
 /// Large files are split so that one of them cannot keep a single thread busy.
 const CHUNK: u64 = 16 * 1024 * 1024;
+/// How much is read at a time. The buffer only grows for a line that is longer.
+const BLOCK: usize = 512 * 1024;
 
 /// The folder where Claude Code keeps its sessions.
 #[derive(Debug)]
@@ -232,24 +235,56 @@ fn for_each_line(
     end: u64,
     mut visit: impl FnMut(&[u8]),
 ) -> io::Result<()> {
-    let mut reader = BufReader::with_capacity(256 * 1024, File::open(path)?);
-    let mut line = Vec::new();
-    let mut at = start;
-    if start > 0 {
-        // Starting one byte early tells a line that begins at `start` from the tail of another.
-        reader.seek(SeekFrom::Start(start - 1))?;
-        at = start - 1 + reader.read_until(b'\n', &mut line)? as u64;
-    }
-    while at < end {
-        line.clear();
-        let read = reader.read_until(b'\n', &mut line)?;
-        if read == 0 {
-            break;
+    let mut file = File::open(path)?;
+    // Starting one byte early tells a line that begins at `start` from the tail of another.
+    let mut is_tail = start > 0;
+    let mut line_offset = start.saturating_sub(1);
+    file.seek(SeekFrom::Start(line_offset))?;
+
+    let mut buffer = vec![0; BLOCK];
+    let mut filled = 0;
+    // Up to here the buffer is known to hold no line end.
+    let mut searched = 0;
+    loop {
+        let read = match file.read(&mut buffer[filled..]) {
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        filled += read;
+
+        let mut line = 0;
+        while let Some(length) = memchr(b'\n', &buffer[searched..filled]) {
+            let line_end = searched + length;
+            if !is_tail {
+                if line_offset >= end {
+                    return Ok(());
+                }
+                visit(buffer[line..line_end].trim_ascii_end());
+            }
+            is_tail = false;
+            line_offset += (line_end + 1 - line) as u64;
+            line = line_end + 1;
+            searched = line;
         }
-        at += read as u64;
-        visit(line.trim_ascii_end());
+        if !is_tail && line_offset >= end {
+            return Ok(());
+        }
+        if read == 0 {
+            if !is_tail && line < filled {
+                visit(buffer[line..filled].trim_ascii_end());
+            }
+            return Ok(());
+        }
+
+        // Keep the unfinished line, and make room when it fills the buffer.
+        buffer.copy_within(line..filled, 0);
+        filled -= line;
+        searched = filled;
+        if filled == buffer.len() {
+            buffer.resize(filled * 2, 0);
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -275,6 +310,18 @@ mod tests {
             }
             assert_eq!(seen, lines, "chunks of {size} bytes");
         }
+    }
+
+    #[test]
+    fn lines_longer_than_a_block_arrive_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jsonl");
+        let lengths = [3, BLOCK - 1, BLOCK, BLOCK + 1, 5 * BLOCK, 0, 7];
+        let lines: Vec<String> = lengths.iter().map(|&length| "x".repeat(length)).collect();
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let mut seen = Vec::new();
+        for_each_line(&path, 0, u64::MAX, |line| seen.push(line.len())).unwrap();
+        assert_eq!(seen, lengths);
     }
 
     #[test]
