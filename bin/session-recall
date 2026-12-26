@@ -30,7 +30,9 @@ done
 # From here on nothing is ready yet.
 root=$(CDPATH='' cd -- "$root" && pwd -P)
 releases="https://github.com/dorukozgen/session-recall/releases/download"
-work="$cache/preparing"
+work="$cache/work"
+# Is there for as long as somebody prepares the program.
+lock="$cache/preparing"
 
 # Which program fits this computer, by the names in checksums.txt.
 exe=
@@ -124,26 +126,35 @@ is_old() {
     [ -n "$(find "$1" -prune -mmin +60 2>/dev/null || find "$1" -prune -mtime +0 2>/dev/null)" ]
 }
 
-# Takes away what an interrupted preparation left behind. Only one process does
-# that at a time, and it looks once more: by then the folder can be a new one.
-clear_old() {
-    is_old "$work" || return 0
-    ! is_old "$cache/clearing" || rmdir "$cache/clearing" 2>/dev/null || :
-    mkdir "$cache/clearing" 2>/dev/null || return 0
-    ! is_old "$work" || rm -rf "$work"
-    rmdir "$cache/clearing"
+# Makes a file, or fails when it is there. The shell does this in one step, so of
+# several processes only one can. With mkdir that is not so everywhere: the one of
+# uutils, which comes with Ubuntu, can tell two of them that they made the folder.
+take() {
+    (set -C && : >"$1") 2>/dev/null
 }
 
-# Gets the program ready. Only one process does that at a time, in a folder that
-# is there for as long as it takes. Returns 2 when another one is at it.
+# Takes away what an interrupted preparation left behind. Only one process does
+# that at a time, and it looks once more: by then there can be a new one.
+clear_old() {
+    is_old "$lock" || return 0
+    ! is_old "$cache/clearing" || rm -f "$cache/clearing"
+    take "$cache/clearing" || return 0
+    ! is_old "$lock" || rm -f "$lock"
+    rm -f "$cache/clearing"
+}
+
+# Gets the program ready. Only one process does that at a time. Returns 2 when
+# another one is at it.
 prepare() {
     if ! mkdir -p "$cache"; then
         return 1
     fi
-    [ ! -e "$work" ] || clear_old
-    mkdir "$work" 2>/dev/null || return 2
-    trap 'rm -rf "$work"' EXIT
+    [ ! -e "$lock" ] || clear_old
+    take "$lock" || return 2
+    trap 'rm -rf "$work" "$lock"' EXIT
     trap 'exit 1' HUP INT TERM
+    rm -rf "$work"
+    mkdir "$work"
     new="$work/session-recall$exe"
     if { download "$new" || build "$new"; } && mv -f "$new" "$program"; then
         rm -f "$cache/failed" "$cache/told"
@@ -151,7 +162,7 @@ prepare() {
     else
         ready=1
     fi
-    rm -rf "$work"
+    rm -rf "$work" "$lock"
     trap - EXIT HUP INT TERM
     return $ready
 }
@@ -162,7 +173,7 @@ if [ "${1:-}" = hook ]; then
     # Who turned the automatic part off wants nothing to happen by itself. The
     # first command prepares the program then.
     [ "${CLAUDE_PLUGIN_OPTION_AUTOMATIC:-}" != false ] || exit 0
-    if [ -e "$cache/failed" ] && mv "$cache/failed" "$cache/told"; then
+    if [ -e "$cache/failed" ] && mv "$cache/failed" "$cache/told" 2>/dev/null; then
         echo '{"systemMessage":"session-recall could not set up its program, so it does nothing for now. To see why, ask Claude to run: session-recall --version"}'
     fi
     # What did not work is not tried again before the next day.
@@ -188,12 +199,17 @@ prepare || code=$?
 if [ $code = 2 ]; then
     say "version $version is being prepared by another session, waiting for it..."
     seconds=0
-    while [ -d "$work" ] && [ ! -x "$program" ] && [ $seconds -lt 100 ]; do
+    while [ $code = 2 ] && [ $seconds -lt 100 ]; do
         sleep 1
         seconds=$((seconds + 1))
+        if [ -x "$program" ]; then
+            code=0
+        elif [ ! -e "$lock" ]; then
+            # The other one gave up. If a third one is quicker now, this waits for that.
+            code=0
+            prepare || code=$?
+        fi
     done
-    code=0
-    [ -x "$program" ] || prepare || code=$?
 fi
 case $code in
     0) exec "$program" "$@" ;;

@@ -147,7 +147,8 @@ rm "$work/tools/cargo"
 on Linux x86_64
 run hello
 check "without a network and Rust it explains" '[ $code = 1 ] && says "needs Rust"'
-check "nothing is left behind" '[ ! -e "$cache/preparing" ] && [ ! -e "$cache/session-recall" ]'
+check "nothing is left behind" \
+    '[ ! -e "$cache/preparing" ] && [ ! -e "$cache/work" ] && [ ! -e "$cache/session-recall" ]'
 
 # What does not work must not be tried again with every message.
 on Linux x86_64
@@ -213,30 +214,32 @@ exec=
 sleep 1
 kill -TERM $!
 wait $! 2>/dev/null
-check "an interrupted preparation cleans up" '[ -d "$cache" ] && [ ! -e "$cache/preparing" ]'
+check "an interrupted preparation cleans up" \
+    '[ -d "$cache" ] && [ ! -e "$cache/preparing" ] && [ ! -e "$cache/work" ]'
 rm "$work/slow"
 
 on Linux x86_64
-mkdir -p "$cache/preparing/build"
+mkdir -p "$cache/work/build"
+touch "$cache/preparing"
 run hook
 sleep 1
-check "a preparation under way is left alone" '[ -d "$cache/preparing/build" ] && [ "$(downloads)" = 0 ]'
+check "a preparation under way is left alone" '[ -d "$cache/work/build" ] && [ "$(downloads)" = 0 ]'
 touch -t 202001010000 "$cache/preparing"
 run hello
 check "one that was killed long ago is not" 'says "gnu: hello"'
-check "and what it left is gone" '[ ! -e "$cache/preparing" ]'
+check "and what it left is gone" '[ ! -e "$cache/preparing" ] && [ ! -e "$cache/work" ]'
 
 on Linux x86_64
-mkdir -p "$cache/preparing" "$cache/clearing"
+mkdir -p "$cache"
 touch -t 202001010000 "$cache/preparing" "$cache/clearing"
 run hello
 check "nor one that was killed while clearing up" \
     'says "gnu: hello" && [ ! -e "$cache/preparing" ] && [ ! -e "$cache/clearing" ]'
 
-# Several at once find the same old folder. Each has to get the program, from one download.
+# Several at once find what an old one left. Each has to get the program, from one download.
 on Linux x86_64
 touch "$work/slow"
-mkdir -p "$cache/preparing"
+mkdir -p "$cache"
 touch -t 202001010000 "$cache/preparing"
 for session in 1 2 3 4; do start "from $session" >"$work/out$session" 2>&1 & done
 wait
