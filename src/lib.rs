@@ -10,7 +10,9 @@ mod index;
 mod lines;
 mod list;
 mod query;
+mod question;
 mod read;
+mod recall;
 mod redact;
 mod search;
 mod store;
@@ -27,6 +29,7 @@ pub fn run(cli: &cli::Cli) -> Result<String> {
         cli::Command::Read(args) => read::run(&store, args),
         cli::Command::List(args) => list::run(&store, args),
         cli::Command::Files(args) => files::run(&store, args),
+        cli::Command::Recall(args) => recall::run(&store, args),
         cli::Command::Warm => Ok(index::warm(&store)),
     }
 }

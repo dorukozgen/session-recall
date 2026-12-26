@@ -73,6 +73,24 @@ pub(crate) fn run(store: &Store, args: &FilesArgs) -> Result<String> {
     Ok(render(&groups, args, &scope))
 }
 
+/// Shows the files that were changed for one request, or for the latest one that changed any.
+pub(crate) fn changed_for(
+    index: &mut Index<'_>,
+    session: &Session,
+    request: Option<&str>,
+    scope: &Scope,
+) -> Option<String> {
+    let found = load(index, &[session]).0.pop()?;
+    let group = group(session, found, scope, None, &mut HashSet::new());
+    let request = group.requests.iter().find(|changed| {
+        let message = changed.message.as_ref().map(|message| &message.id);
+        request.is_none_or(|id| message.is_some_and(|message| message == id))
+    })?;
+    let mut out = String::new();
+    render_request(&mut out, session, request, 12);
+    Some(out)
+}
+
 /// Reads requests and changes, those by subagents included, and says how much there was.
 fn load(index: &mut Index<'_>, sessions: &[&Session]) -> (Vec<Vec<Found>>, u64) {
     let subagents: Vec<(usize, Session)> = sessions

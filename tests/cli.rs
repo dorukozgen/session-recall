@@ -581,3 +581,286 @@ fn list_finds_a_name_and_a_first_message_far_from_the_end() {
             .starts_with("0 sessions ")
     );
 }
+
+/// A decision that was changed later, something unrelated, and a planted order.
+fn home_with_decisions() -> Home {
+    let home = Home(tempfile::tempdir().unwrap());
+    let say = |kind: &str, id: &str, time: &str, cwd: &str, text: &str| {
+        message(kind, id, time, cwd, text)
+    };
+    home.write(
+        "-work-shop",
+        ALPHA,
+        &[
+            title("Domain setup"),
+            say(
+                "user",
+                "a1000000",
+                "2026-11-14T10:00:00.000Z",
+                "/work/shop",
+                "www should go to the bare domain, which redirect do we use?",
+            ),
+            say(
+                "assistant",
+                "a2000000",
+                "2026-11-14T10:01:00.000Z",
+                "/work/shop",
+                "A 301 redirect is the usual choice for www.",
+            ),
+            say(
+                "user",
+                "a3000000",
+                "2026-11-14T10:02:00.000Z",
+                "/work/shop",
+                "fine, 301 then",
+            ),
+        ],
+    );
+    home.write(
+        "-work-shop",
+        "cccccccc-0000-4000-8000-000000000003",
+        &[
+            title("Checkout bug"),
+            say(
+                "user",
+                "c1000000",
+                "2026-11-20T10:00:00.000Z",
+                "/work/shop",
+                "the POST from the checkout form gets lost on www",
+            ),
+            say(
+                "assistant",
+                "c2000000",
+                "2026-11-20T10:01:00.000Z",
+                "/work/shop",
+                "The 301 redirect turns it into a GET. A 308 redirect for www keeps the method.",
+            ),
+            say(
+                "user",
+                "c3000000",
+                "2026-11-20T10:02:00.000Z",
+                "/work/shop",
+                "yes, make it 308",
+            ),
+            changed(
+                "c4000000",
+                "2026-11-20T10:03:00.000Z",
+                &[("/work/shop/redirects.toml", "edited")],
+            ),
+            say(
+                "assistant",
+                "c5000000",
+                "2026-11-20T10:04:00.000Z",
+                "/work/shop",
+                "Done, www answers with 308 now.",
+            ),
+        ],
+    );
+    home.write(
+        "-work-blog",
+        BETA,
+        &[
+            say(
+                "user",
+                "b1000000",
+                "2026-12-10T10:00:00.000Z",
+                "/work/blog",
+                "write a post about sourdough",
+            ),
+            say(
+                "assistant",
+                "b2000000",
+                "2026-12-10T10:01:00.000Z",
+                "/work/blog",
+                "Here is a draft. The key is token=a1B2c3D4e5F6g7H8.",
+            ),
+        ],
+    );
+    home
+}
+
+#[test]
+fn recall_needs_only_some_of_the_words() {
+    let home = home_with_decisions();
+    let out = home.run(&["recall", "which redirect did we choose for www on staging?"]);
+    assert!(out.starts_with("3 sessions, "), "{out}");
+    assert!(out.contains("/work/shop  \"Checkout bug\""), "{out}");
+    assert!(
+        out.contains("cccccccc:c2000000\n    The 301 redirect turns it into a GET."),
+        "{out}"
+    );
+    assert!(out.contains("      then user: yes, make it 308\n"), "{out}");
+    assert!(!out.contains("sourdough"), "{out}");
+    assert!(out.contains("In no past conversation: staging"), "{out}");
+}
+
+#[test]
+fn recall_shows_how_a_session_with_a_fitting_name_ended() {
+    let home = home_with_decisions();
+    let out = home.run(&["recall", "checkout bug, what files did we change?"]);
+    assert!(
+        out.contains("\"Checkout bug\"  session cccccccc, last active"),
+        "{out}"
+    );
+    let end = "The last request and answer:\n  2026-11-20 10:02  user    cccccccc:c3000000\n    yes, make it 308\n";
+    assert!(out.contains(end), "{out}");
+    assert!(out.contains("Done, www answers with 308 now."), "{out}");
+    assert!(
+        out.contains("Files that were changed:\n") && out.contains("redirects.toml"),
+        "{out}"
+    );
+    assert!(
+        !home
+            .run(&["recall", "checkout bug"])
+            .contains("redirects.toml")
+    );
+}
+
+#[test]
+fn recall_says_when_there_is_nothing() {
+    let home = home_with_decisions();
+    let out = home.run(&["recall", "kubernetes cluster"]);
+    assert!(
+        out.contains("In no past conversation: kubernetes, cluster"),
+        "{out}"
+    );
+    assert!(
+        home.fail(&["recall", "what about it?"])
+            .contains("no words that say what it is about")
+    );
+    let out = home.run(&["recall", "redirect", "--until", "2026-11-15"]);
+    assert!(
+        out.contains("Domain setup") && !out.contains("c2000000"),
+        "{out}"
+    );
+}
+
+#[test]
+fn recalled_text_is_masked_as_well() {
+    let home = home_with_decisions();
+    let out = home.run(&["recall", "sourdough post draft key"]);
+    assert!(
+        out.contains("token=[redacted]") && !out.contains("a1B2c3D4"),
+        "{out}"
+    );
+}
+
+#[test]
+fn commands_say_the_same_with_and_without_an_index() {
+    let homes = [
+        home_with_changes(),
+        home_with_a_long_session(),
+        home_with_decisions(),
+    ];
+    // The time a command took is all that may differ.
+    let without_time = |text: String| {
+        let is_number = |word: &str| word.trim_start_matches('(').parse::<f64>().is_ok();
+        let words = text
+            .split(' ')
+            .map(|word| if is_number(word) { "0" } else { word });
+        words.collect::<Vec<_>>().join(" ")
+    };
+    for home in &homes {
+        for args in [
+            &["search", "cart"][..],
+            &["search", "number", "--limit", "9999", "--per-session", "0"],
+            &["search", "ok", "--tools", "--summaries"],
+            &["files", "--full"],
+            &["list"],
+            &["read", "aaaaaaaa", "--tools"],
+            &["recall", "coupon cart redirect number"],
+        ] {
+            let first = without_time(home.run(args));
+            let again = without_time(home.run(args));
+            let mut plain = home.command(args);
+            let plain = plain.env("SESSION_RECALL_NO_INDEX", "1").output().unwrap();
+            let plain = without_time(String::from_utf8(plain.stdout).unwrap());
+            assert_eq!(first, plain, "{args:?}");
+            assert_eq!(again, plain, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn a_masked_value_cannot_be_guessed() {
+    let home = home_with_decisions();
+    home.write(
+        "-work-keys",
+        "dddddddd-0000-4000-8000-000000000004",
+        &[message(
+            "user",
+            "d1000000",
+            "2026-12-11T10:00:00.000Z",
+            "/work/keys",
+            "password=Zebra4711Walnut is for the test server",
+        )],
+    );
+    for guess in ["Zebra4711Walnut", "zebra", "a1B2c3D4e5F6g7H8", "a1B2"] {
+        let out = home.run(&["recall", guess]);
+        assert!(out.contains("In no past conversation: "), "{out}");
+        assert!(out.contains("holds 0% of the question"), "{out}");
+        assert!(home.run(&["list", guess]).starts_with("0 sessions "));
+        assert!(home.run(&["search", guess]).starts_with("No matches"));
+    }
+    assert!(
+        home.run(&["list", "test", "server"])
+            .contains("password=[redacted]")
+    );
+}
+
+#[test]
+fn recall_shows_nothing_from_outside_the_period() {
+    let home = home_with_decisions();
+    let question = "checkout bug, which files did we change for the redirect?";
+    let before = home.run(&["recall", question, "--until", "2026-11-19"]);
+    assert!(
+        before.contains("A 301 redirect is the usual choice"),
+        "{before}"
+    );
+    for later in ["308", "Checkout bug", "redirects.toml", "2026-11-20"] {
+        assert!(!before.contains(later), "{later}: {before}");
+    }
+    // Said later, so it is not true that it was never said.
+    assert!(
+        !before.contains("In no past conversation: checkout"),
+        "{before}"
+    );
+    let after = home.run(&["recall", question, "--since", "2026-11-20"]);
+    assert!(
+        after.contains("redirects.toml") && !after.contains("301 then"),
+        "{after}"
+    );
+}
+
+#[test]
+fn the_best_match_is_shown_even_when_others_are_newer() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let day = |day: usize| format!("2026-12-{day:02}T10:00:00.000Z");
+    home.write(
+        "-work-old",
+        ALPHA,
+        &[message(
+            "user",
+            "a1000000",
+            &day(1),
+            "/work/old",
+            "the walnut table goes to the harbour depot",
+        )],
+    );
+    let newer: Vec<String> = std::iter::once(title("walnut depot"))
+        .chain((0..9).map(|n| {
+            let id = format!("b{n}000000");
+            message(
+                "user",
+                &id,
+                &day(10 + n),
+                "/work/new",
+                &format!("walnut list, part {n}"),
+            )
+        }))
+        .collect();
+    home.write("-work-new", BETA, &newer);
+    let out = home.run(&["recall", "walnut table at the harbour depot"]);
+    assert!(out.contains("holds 100% of the question"), "{out}");
+    assert!(out.contains("aaaaaaaa:a1000000"), "{out}");
+}

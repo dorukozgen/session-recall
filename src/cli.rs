@@ -26,6 +26,8 @@ pub enum Command {
     List(ListArgs),
     /// Show which files were changed, and what the user had asked for
     Files(FilesArgs),
+    /// Find what fits a question best, in whatever words it is asked
+    Recall(RecallArgs),
     /// Look at everything once, so that the next command is fast. The plugin runs this
     #[command(hide = true)]
     Warm,
@@ -102,6 +104,17 @@ pub struct ReadArgs {
     /// Show long messages in full
     #[arg(long)]
     pub full: bool,
+}
+
+/// Arguments of `recall`.
+#[derive(Debug, Args)]
+pub struct RecallArgs {
+    /// The question, or just what it is about. Not every word has to be found
+    #[arg(required = true)]
+    pub question: Vec<String>,
+    /// Which sessions to look at.
+    #[command(flatten)]
+    pub scope: Scope,
 }
 
 /// Arguments of `list`.
