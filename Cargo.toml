@@ -25,6 +25,20 @@ unicode-normalization = "0.1"
 [dev-dependencies]
 tempfile = "3"
 
+# There is one benchmark, of the finished program. Without these two, Cargo would
+# look for others and trip over the options of that one.
+[lib]
+bench = false
+
+[[bin]]
+name = "session-recall"
+path = "src/main.rs"
+bench = false
+
+[[bench]]
+name = "commands"
+harness = false
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
