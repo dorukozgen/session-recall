@@ -114,6 +114,8 @@ struct Row<'a> {
 struct Body<'a> {
     #[serde(borrow)]
     content: Content<'a>,
+    #[serde(borrow)]
+    model: Option<Cow<'a, str>>,
 }
 
 /// What a message or a tool result says: a string, or a list of blocks.
@@ -250,12 +252,17 @@ pub(crate) fn parse_line(line: &[u8], include: Include) -> Option<Entry> {
             if !include.summaries {
                 return None;
             }
-            let summary = content_of(row.message.as_ref()?)?;
+            let summary = body_of(row.message.as_ref()?)?.content;
             (Speaker::Summary, summary.into_text()?)
         }
         "user" | "assistant" => {
-            let content = content_of(row.message.as_ref()?)?;
-            said(content, row.kind == "user", include)?
+            let Body { content, model } = body_of(row.message.as_ref()?)?;
+            if model.as_deref() == Some(NO_MODEL) {
+                let notice = content.into_text().filter(|_| include.tools);
+                (Speaker::Tool, notice?)
+            } else {
+                said(content, row.kind == "user", include)?
+            }
         }
         "attachment" => (Speaker::User, queued_text(row.attachment.as_ref()?)?),
         _ => return None,
@@ -269,9 +276,11 @@ pub(crate) fn parse_line(line: &[u8], include: Include) -> Option<Entry> {
     }))
 }
 
-fn content_of<'a>(message: &'a LazyValue<'_>) -> Option<Content<'a>> {
-    let body: Body<'a> = sonic_rs::from_str(message.as_raw_str()).ok()?;
-    Some(body.content)
+/// The model of what Claude Code says in Claude's place, such as "API Error".
+const NO_MODEL: &str = "<synthetic>";
+
+fn body_of<'a>(message: &'a LazyValue<'_>) -> Option<Body<'a>> {
+    sonic_rs::from_str(message.as_raw_str()).ok()
 }
 
 /// Reads what someone said, or else what a tool was told or answered.
@@ -445,6 +454,17 @@ mod tests {
             parse(&claude, Include::default()),
             Some((Speaker::Claude, "selam".into()))
         );
+    }
+
+    #[test]
+    fn what_claude_code_says_in_place_of_claude_counts_as_a_tool() {
+        let line = r#"{"type":"assistant","uuid":"u1","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: Connection dropped"}]}}"#;
+        assert_eq!(parse(line, Include::default()), None);
+        let expected = (Speaker::Tool, "API Error: Connection dropped".into());
+        assert_eq!(parse(line, ALL), Some(expected));
+        let claude = line.replace("<synthetic>", "claude-opus-5");
+        let expected = (Speaker::Claude, "API Error: Connection dropped".into());
+        assert_eq!(parse(&claude, Include::default()), Some(expected));
     }
 
     #[test]

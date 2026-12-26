@@ -5,6 +5,11 @@ use std::path::Path;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
+/// Finds out the local time zone, which is remembered from then on.
+pub(crate) fn prepare() {
+    TimeZone::system();
+}
+
 /// Formats a time in the local time zone, to the minute.
 pub(crate) fn local_time(time: Option<Timestamp>) -> String {
     time.map_or_else(
@@ -43,15 +48,30 @@ pub(crate) fn truncate(text: &str, limit: usize) -> String {
 
 /// Returns up to `radius` characters on both sides of a byte offset, on one line.
 pub(crate) fn excerpt(text: &str, at: usize, radius: usize) -> String {
+    stretch(text, at, radius, radius)
+}
+
+/// Returns up to `length` characters on one line. A byte offset is in their
+/// middle, unless it is so close to the start or the end that there are more
+/// characters on its other side.
+pub(crate) fn surroundings(text: &str, at: usize, length: usize) -> String {
+    let after = text[at..].chars().count();
+    let before = text[..at].chars().count();
+    let before = before.min((length / 2).max(length.saturating_sub(after)));
+    stretch(text, at, before, length - before)
+}
+
+/// Returns so many characters before a byte offset and after it, on one line.
+fn stretch(text: &str, at: usize, before: usize, after: usize) -> String {
     let start = text[..at]
         .char_indices()
         .rev()
-        .take(radius)
+        .take(before)
         .last()
         .map_or(at, |(index, _)| index);
     let end = text[at..]
         .char_indices()
-        .nth(radius)
+        .nth(after)
         .map_or(text.len(), |(index, _)| at + index);
     let line = text[start..end]
         .split_whitespace()
@@ -94,6 +114,19 @@ mod tests {
             assert!(excerpt(&text, at, 7).chars().count() <= 16);
         }
         assert_eq!(excerpt("one\n  two", 0, 100), "one two");
+    }
+
+    #[test]
+    fn surroundings_are_as_long_as_the_text_allows() {
+        let text = "0123456789";
+        assert_eq!(surroundings(text, 5, 4), "…3456…");
+        assert_eq!(surroundings(text, 1, 6), "012345…");
+        assert_eq!(surroundings(text, 9, 6), "…456789");
+        assert_eq!(surroundings(text, 10, 3), "…789");
+        assert_eq!(surroundings(text, 5, 10), text);
+        assert_eq!(surroundings(text, 5, 100), text);
+        assert_eq!(surroundings("şğüşiö", "şğü".len(), 2), "…üş…");
+        assert_eq!(surroundings("", 0, 5), "");
     }
 
     #[test]

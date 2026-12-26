@@ -62,6 +62,12 @@ chmod +x "$work/built"
 chmod +x "$work/tools/curl" "$work/cargo"
 cp "$work/cargo" "$work/tools/cargo"
 
+# Whether nothing is there of a preparation, under way or interrupted.
+is_clean() {
+    [ ! -e "$cache/preparing" ] && [ ! -e "$cache/clearing" ] &&
+        [ -z "$(find "$cache" -name 'work.*' 2>/dev/null)" ]
+}
+
 # on <system> <processor>: what `uname` answers, and nothing prepared yet
 on() {
     rm -rf "$work/cache" "$work/urls" "$work/warmed" "$work/built-in"
@@ -147,7 +153,8 @@ rm "$work/tools/cargo"
 on Linux x86_64
 run hello
 check "without a network and Rust it explains" '[ $code = 1 ] && says "needs Rust"'
-check "nothing is left behind" '[ ! -e "$cache/preparing" ] && [ ! -e "$cache/session-recall" ]'
+check "nothing is left behind" \
+    'is_clean && [ ! -e "$cache/session-recall" ]'
 
 # What does not work must not be tried again with every message.
 on Linux x86_64
@@ -213,30 +220,44 @@ exec=
 sleep 1
 kill -TERM $!
 wait $! 2>/dev/null
-check "an interrupted preparation cleans up" '[ -d "$cache" ] && [ ! -e "$cache/preparing" ]'
+check "an interrupted preparation cleans up" '[ -d "$cache" ] && is_clean'
 rm "$work/slow"
 
 on Linux x86_64
-mkdir -p "$cache/preparing/build"
+mkdir -p "$cache/work.1/build"
+echo 1 >"$cache/preparing"
 run hook
 sleep 1
-check "a preparation under way is left alone" '[ -d "$cache/preparing/build" ] && [ "$(downloads)" = 0 ]'
+check "a preparation under way is left alone" '[ -d "$cache/work.1/build" ] && [ "$(downloads)" = 0 ]'
 touch -t 202001010000 "$cache/preparing"
 run hello
 check "one that was killed long ago is not" 'says "gnu: hello"'
-check "and what it left is gone" '[ ! -e "$cache/preparing" ]'
+check "and what it left is gone" is_clean
 
 on Linux x86_64
-mkdir -p "$cache/preparing" "$cache/clearing"
+mkdir -p "$cache"
 touch -t 202001010000 "$cache/preparing" "$cache/clearing"
 run hello
 check "nor one that was killed while clearing up" \
-    'says "gnu: hello" && [ ! -e "$cache/preparing" ] && [ ! -e "$cache/clearing" ]'
+    'says "gnu: hello" && is_clean'
 
-# Several at once find the same old folder. Each has to get the program, from one download.
+# One that sleeps for an hour, with the computer, is taken for gone. When it wakes
+# up, both have to come to an end without getting in each other's way.
 on Linux x86_64
 touch "$work/slow"
-mkdir -p "$cache/preparing"
+start "from the sleeper" >"$work/out1" 2>&1 &
+until_true '[ -e "$cache/preparing" ]'
+touch -t 202001010000 "$cache/preparing"
+run hello
+check "one that seems gone is replaced" 'says "gnu: hello"'
+wait
+rm "$work/slow"
+check "and still gets the program when it wakes up" 'grep -q "gnu: from the sleeper" "$work/out1" && is_clean'
+
+# Several at once find what an old one left. Each has to get the program, from one download.
+on Linux x86_64
+touch "$work/slow"
+mkdir -p "$cache"
 touch -t 202001010000 "$cache/preparing"
 for session in 1 2 3 4; do start "from $session" >"$work/out$session" 2>&1 & done
 wait
@@ -245,8 +266,10 @@ check "four at once clear it up together" \
     '[ "$(grep -l "gnu: from" "$work"/out? | grep -c .)" = 4 ] && [ "$(downloads)" = 1 ]'
 
 on Linux x86_64
-export CLAUDE_PLUGIN_OPTION_AUTOMATIC=false
-run hook
+for off in 0 No off false; do
+    export CLAUDE_PLUGIN_OPTION_AUTOMATIC=$off
+    run hook
+done
 sleep 1
 check "when turned off, nothing is prepared by itself" '[ -z "$output" ] && [ "$(downloads)" = 0 ]'
 run hello
@@ -259,6 +282,29 @@ run hello
 check "where nothing can be written it stops" '[ $code = 1 ] && [ "$(downloads)" = 0 ]'
 run hook
 check "and the hook still does not fail" '[ $code = 0 ]'
+
+# The same for a folder that belongs to someone else. Nobody is waited for then.
+on Linux x86_64
+mkdir -p "$cache"
+chmod 555 "$cache"
+if [ ! -w "$cache" ]; then
+    run hello
+    check "nor is somebody waited for there" \
+        '[ $code = 1 ] && says "nothing can be written" && ! says "waiting for it"'
+    run hook
+    check "and the hook does not fail there either" '[ $code = 0 ] && [ -z "$output" ]'
+fi
+chmod 755 "$cache"
+
+# A full disk: the file can be made, but nothing be written to it.
+if [ -e /dev/full ]; then
+    on Linux x86_64
+    mkdir -p "$cache"
+    ln -s /dev/full "$cache/preparing"
+    run hello
+    check "on a full disk it stops, and leaves no lock" \
+        '[ $code = 1 ] && says "nothing can be written" && is_clean && [ ! -L "$cache/preparing" ]'
+fi
 
 echo "$checks checks, $failed failed"
 [ "$failed" = 0 ]

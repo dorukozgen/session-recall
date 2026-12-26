@@ -25,7 +25,7 @@ In Claude Code:
 /plugin install session-recall@dorukozgen
 ```
 
-Then start a new session. The first message makes the plugin download a ready-made program of a few megabytes for your computer and check it, in the background. From the next message on it works. You do not need Rust or anything else.
+Then start a new session. That makes the plugin download a ready-made program of a few megabytes for your computer and check it, in the background. A few seconds later it works. You do not need Rust or anything else.
 
 | System | Ready-made program | Tried on a real computer |
 |---|---|---|
@@ -62,27 +62,25 @@ The examples are from a small, made-up history.
 
 ```console
 $ session-recall recall which redirect did we choose for www
-3 sessions, 3 KB, 0.00 s, the best match holds 100% of the question
+3 sessions, 2 KB, 0.00 s, the best match holds 100% of the question
 
 ~/code/shop  "Checkout bug"
   2026-11-20 10:01  claude  c1e09ab7:20f3aa5d
+    (asked: the POST from the checkout form gets lost on www)
     The 301 redirect turns it into a GET. A 308 redirect for www keeps the method.
       then user: yes, make it 308
       then claude: Done, www answers with 308 now.
   2026-11-20 10:03  claude  c1e09ab7:a1b2c3d6
+    (asked: yes, make it 308)
     Done, www answers with 308 now.
-  2026-11-20 10:00  user    c1e09ab7:a1b2c3d4
-    the POST from the checkout form gets lost on www
 
 ~/code/shop  "Domain setup"
   2026-11-13 18:40  user    7c1e09ab:91be44c0
     should www be a redirect rule or a second custom domain?
       then claude: A redirect rule. One with status 301 is the usual choice.
-  2026-11-13 18:42  claude  7c1e09ab:5d20f3aa
-    A redirect rule. One with status 301 is the usual choice.
 ```
 
-`recall` does not need every word to be there. A word counts for as much as it is rare in your history, and the messages that hold the most of them close together come first, with what was said next.
+`recall` does not need every word to be there, and finds other forms of a word as well. A word counts for as much as it is rare in your history. What holds the most of them comes first, with the request it belongs to and what came of it. Up to ten such exchanges are shown, more of the best ones and less of the others.
 
 ### Search and read
 
@@ -145,7 +143,9 @@ Run `/plugin configure session-recall@dorukozgen` and set "Recall automatically"
 ## Good to know
 
 - Messages are recognised as pointing to earlier work in English and Turkish, and in clear cases in German, French, Spanish, Portuguese and Italian. In other languages Claude opens the skill.
-- Nothing is added when little fits, when all that fits are words that are everywhere ("did we commit?"), when the message is long, or when Claude has said something about it since the current conversation began or was last compacted.
+- What is looked for is found in any language. For these seven the plugin also knows which words say nothing about a topic, and which endings make another form of the same word.
+- When you clearly speak of an earlier conversation and nothing fits well, Claude gets what comes closest and is told that it may not be what you mean.
+- Nothing is added when your message only might point back and little fits, when all that fits are words that are everywhere ("did we commit?"), when the message is long, or when Claude has said something about it since the current conversation began or was last compacted.
 - In auto mode Claude Code checks every command before it runs, which takes 0.5 to 1.6 seconds each time. That does not apply to what the plugin adds by itself. If Claude often looks further, you can allow the command for good with the permission rule `Bash(session-recall *)`. All it can do is read your sessions.
 - Only sessions on this computer are looked at, and only as long as Claude Code keeps them (`cleanupPeriodDays`, 30 days by default).
 - What subagents wrote is not searched. The files they changed are listed.
@@ -163,6 +163,8 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 | Search every session, tool output included | 3.2 s | **0.1 s** |
 | List the sessions | 0.04 s | 0.05 s |
 | Show how the largest session ended | 0.03 s | 0.07 s |
+
+This was measured with version 0.3.0. Version 0.4.0 finds what a question means more often: the right exchange was shown for 94 of 100 questions (before: 70), and for 85 of 100 it was in front of Claude before it started (before: 37). Of twelve such questions Claude answered eleven correctly with the plugin, and one without it.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 

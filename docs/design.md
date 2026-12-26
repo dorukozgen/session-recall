@@ -21,19 +21,25 @@ What remains is Claude reading and writing.
 
 ## Decisions
 
-**What is known comes to Claude, not the other way round.** A hook runs when a message is sent. If the message points to earlier work, it adds what fits to the context before Claude starts. If not, nothing happens, and that takes 4 milliseconds. When Claude or the user opens the skill, another hook looks the question up at that moment, so that the result is there together with the skill.
+**What is known comes to Claude, not the other way round.** A hook runs when a message is sent. If the message points to earlier work, it adds what fits to the context before Claude starts. If not, nothing happens, and that takes 5 milliseconds. When Claude or the user opens the skill, another hook looks the question up at that moment, so that the result is there together with the skill. A third one runs when a session starts and has everything new looked at in the background, so that the first message does not wait for it.
 
-**Better silent than wrong.** Whatever is added stays in the conversation and costs attention. So the hook only speaks when the message clearly points back, when at least half of its topic is found together in one message, when that half has a word that is not everywhere, and when Claude has not talked about it in this conversation already. Long messages are left alone, because they bring their context along. The skill covers everything else.
+**Better silent than wrong.** Whatever is added stays in the conversation and costs attention. So it depends on how a message points back:
+
+- It speaks of an earlier conversation, or of what was said or agreed in one ("what did we decide", "konuşmuştuk"). Then what comes closest is always added. When it holds less than half of the topic, Claude is told so and how to look further, which spares it a search for the same words.
+- It only has words that may mean that ("did we", "yesterday", "hani"). Then something is added when it holds at least half of the topic.
+- It wants to go on where something stopped. In a new session that means an earlier one, otherwise the one it is in, and nothing is added.
+
+In all of these the topic needs words that are not everywhere, and Claude must not have talked about it in this conversation already. Long messages are left alone, because they bring their context along. Of 823 messages in a real history, 20 were taken for pointing back. The skill covers everything else.
 
 **What a session has forgotten is past as well.** After a long session is compacted, Claude only has a summary. What was said before that is recalled like any other session.
 
 **A skill and a command, no MCP server.** Tools of an MCP server are checked in auto mode just like commands, even when they are marked as read-only: 0.4 to 0.9 seconds for each call. A server would also have to run all the time, once for every session.
 
-**An index of places, not of text.** Of 3 GB, 65 MB are conversation. The program looks at every line once and remembers where the useful ones are and what kind they are. From then on it reads only those. This keeps no second copy of your conversations, and with it no second copy of anything secret in them. For 4.5 GB the index has 0.7 MB. What a line means is decided anew each time, by the same code as before, so the index makes a command faster and is not meant to change what it says. The tests hold it to that.
+**An index of places, not of text.** Of 3 GB, 65 MB are conversation. The program looks at every line once and remembers where the useful ones are and what kind they are. From then on it reads only those: the end of a session, or the request that an answer belongs to, is a few lines from a known place, however long the session is. This keeps no second copy of your conversations, and with it no second copy of anything secret in them. For 4.5 GB the index has 0.7 MB. What a line means is decided anew each time, by the same code as before, so the index makes a command faster and is not meant to change what it says. The tests hold it to that.
 
 **The index is not trusted.** Transcripts only grow, so one that has changed is looked at from where it ended before, if samples from 17 places before that are the same. They cover all of a small transcript and 68 KB of a large one. Anything put in or taken out moves what comes after it, so that shows. What does not show is one line of a large transcript that is replaced by another of exactly the same length. Claude Code does not do that. If the samples differ, the transcript is looked at from the start. A line is only used if it still begins and ends where the index says, and otherwise the transcript is read in full. A damaged index is thrown away. A test makes hundreds of random changes to transcripts and compares each answer with reading everything.
 
-**No setup.** The repository has no binaries, because every install would then download those of all platforms and versions. On first use `bin/session-recall` downloads the one for this computer from the release, and only runs it when it matches `checksums.txt` and reports the right version. In every other case it builds the program from the locked dependencies. The result is kept in the user's cache folder, once per version. The hook does this in the background, so that no message has to wait for it. Only one process does it at a time, others wait or leave it alone. When it does not work, the user is told once, and it is not tried again before the next day or until someone runs the command. Building happens in the folder of the plugin, because Cargo obeys the settings of the folder it is started in, and a hook is started in whatever project is open.
+**No setup.** The repository has no binaries, because every install would then download those of all platforms and versions. On first use `bin/session-recall` downloads the one for this computer from the release, and only runs it when it matches `checksums.txt` and reports the right version. In every other case it builds the program from the locked dependencies. The result is kept in the user's cache folder, once per version. The hooks do this in the background when a session starts, so that no message has to wait for it. Only one process does it at a time, others wait or leave it alone. One that has been at it for more than an hour is taken for gone. When it does not work, the user is told once, and it is not tried again before the next day or until someone runs the command. Building happens in the folder of the plugin, because Cargo obeys the settings of the folder it is started in, and a hook is started in whatever project is open.
 
 The checksums are part of the repository, so replacing a file of a release is not enough to get it run.
 
@@ -41,7 +47,7 @@ The checksums are part of the repository, so replacing a file of a release is no
 
 - tool calls and results, unless `--tools` is given
 - compaction summaries, unless `--summaries` is given, because they repeat the conversation
-- text Claude Code adds to user messages, such as reminders and notifications
+- text Claude Code adds to user messages, such as reminders and notifications, and what it says in Claude's place, such as "API Error"
 - the session the command runs in
 
 Messages typed while Claude was working are stored differently, as attachments. They are included.
@@ -50,13 +56,19 @@ Messages typed while Claude was working are stored differently, as attachments. 
 
 ## Recalling
 
-`search` needs every word. A question has words nobody used back then, so `recall` works differently:
+`search` needs every word. A question has words nobody used back then, and says little about which of many similar conversations is meant. So `recall` works differently. It looks for the exchange that is meant, a request with everything Claude answered to it, and shows several, because Claude sees from a few lines which one it is.
 
-1. Common words are dropped, and so are those that only point to the past, like "decide" or "remember". When nothing is left, the question is about the last session of the project.
+1. Common words are dropped, and so are those that only point to the past, like "decide" or "remember". Which ones these are depends on the language, and the words themselves tell which one that is. When nothing is left, the question is about the last session of the project.
 2. Each word is weighed by how rare it is in the history. A word nobody ever used weighs most, so a question about something that never came up fits nothing.
-3. Other forms count for less: "planned" for "planning".
-4. A message fits as well as the weight that is found within 400 bytes of it, and a little for what is elsewhere in it. Messages from a session with a fitting name, from the same project and from recent days come first.
-5. The best ones are shown with what was said next, because that is often the decision. If the question names a session, the way it ended is shown as well, and if it is about files, those that were changed.
+3. Endings are taken off, but only those of the language the question is in. In Turkish hardly any word comes without one, so "oturumlarını" has to find "oturum" and "oturumdaki". In English "-in" is no ending, so "login" does not find "log". The same word with another ending counts for a little less, and one that only begins the same for much less.
+4. A message fits as well as the weight that is found within 400 bytes of it, and a little for what is elsewhere in it. What an answer lacks counts as well when it is in its request, because a question often has words from both.
+5. Long messages have many words by chance, so they count for less. Messages from a session with a fitting name, from the same project and from recent days count for more.
+6. The ten best exchanges are shown, each with its request. They share a fixed amount of room: when one is far ahead it gets more than half of it, with what came of it: the last answer to the request, and what the user said to that. Most of what Claude says on the way is about what it does next, and passed over.
+7. If the question names a session, the way it ended is shown as well, and if it is about files, those that were changed.
+
+English, Turkish, German, French, Spanish, Portuguese and Italian are known this way (`src/language.rs`). A single short word does not decide on the language, because "mit", "os" and "man" are words here and names there, and a word in capitals is always a name. Any other language works as well, only less precisely: words that are in every message count for little anyway, and the beginning of a long word is enough to notice most of its forms. Chinese, Japanese and Thai are written without spaces, so there every two letters count as a word.
+
+The numbers behind this were chosen by how often the right exchange came up for questions like the ones people ask, and then checked with questions that had no part in it. [Benchmarks](benchmarks.md#finding-what-is-meant) has the results. Some ideas made no difference there and were left out: a dictionary of Turkish and English words for the same thing, what the exchanges before and after hold, and counting rare words for even more.
 
 ## Searching
 
@@ -70,7 +82,7 @@ Messages typed while Claude was working are stored differently, as attachments. 
 
 ## Listing sessions, and how one ended
 
-The name of a session and its last message are near the end of its file, because Claude Code repeats the name as a session goes on. So `list`, and `read` with a session id alone, begin with the last 32 KB and go four times further back until they have what they need, if necessary to the start of the file. The first message, which stands in for a missing name, is looked for from the start in the same way.
+The index knows where the names, the first request and the last messages of each session are. So `list` reads about six lines of each session, and `read` with a session id alone reads the last messages from their places, also in a session of more than a gigabyte.
 
 The price is that a long session does not show how many messages it has.
 

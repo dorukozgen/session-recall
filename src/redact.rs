@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
+use std::thread;
 
 use regex::{Captures, Regex};
 
@@ -46,6 +47,13 @@ static ESCAPE: LazyLock<Regex> = LazyLock::new(|| pattern(r"\x1b\[[0-9;?]*[ -/]*
 
 fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("built-in pattern is valid")
+}
+
+/// Begins to compile the patterns, which takes longer than using them.
+pub(crate) fn prepare() {
+    for pattern in [&TOKEN, &ASSIGNMENT, &URL_PASSWORD, &ESCAPE, &CANDIDATE] {
+        thread::spawn(|| LazyLock::force(pattern));
+    }
 }
 
 /// Makes transcript text safe to print.

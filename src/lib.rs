@@ -8,6 +8,7 @@ pub mod cli;
 mod files;
 mod hook;
 mod index;
+mod language;
 mod lines;
 mod list;
 mod query;
@@ -20,23 +21,46 @@ mod store;
 mod text;
 mod transcript;
 
+use std::thread;
+
 use anyhow::Result;
+
+use index::{Index, Saved};
+use store::Store;
 
 /// Runs one command and returns the text to print.
 pub fn run(cli: &cli::Cli) -> Result<String> {
     if matches!(cli.command, cli::Command::Hook) {
-        return Ok(hook::run(
-            &std::io::read_to_string(std::io::stdin()).unwrap_or_default(),
-        ));
+        let event = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
+        return Ok(hook::run(&event));
     }
-    let store = store::Store::open()?;
+    let (store, saved) = open()?;
+    let index = &mut Index::new(&store, saved);
     match &cli.command {
-        cli::Command::Search(args) => search::run(&store, args),
-        cli::Command::Read(args) => read::run(&store, args),
-        cli::Command::List(args) => list::run(&store, args),
-        cli::Command::Files(args) => files::run(&store, args),
-        cli::Command::Recall(args) => recall::run(&store, args),
+        cli::Command::Search(args) => search::run(index, args),
+        cli::Command::Read(args) => read::run(index, args),
+        cli::Command::List(args) => list::run(index, args),
+        cli::Command::Files(args) => files::run(index, args),
+        cli::Command::Recall(args) => recall::run(index, args),
         cli::Command::Hook => Ok(String::new()),
-        cli::Command::Warm => Ok(index::warm(&store)),
+        cli::Command::Warm => Ok(index::warm(index)),
     }
+}
+
+/// Lists the sessions and loads the index.
+///
+/// Claude waits for every command, and what each of them needs first takes
+/// longer than most of them do. So all of it happens at the same time.
+fn open() -> Result<(Store, Saved)> {
+    let projects = store::projects()?;
+    redact::prepare();
+    thread::spawn(text::prepare);
+    thread::scope(|scope| {
+        let saved = scope.spawn(|| Saved::load(&projects));
+        let store = Store::open(&projects);
+        Ok((
+            store?,
+            saved.join().expect("reading the index does not panic"),
+        ))
+    })
 }

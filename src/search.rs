@@ -12,7 +12,7 @@ use crate::cli::{SearchArgs, Side};
 use crate::index::{Index, Kinds};
 use crate::query::{Closeness, Query};
 use crate::redact::clean;
-use crate::store::{Session, Store, warn_unreadable};
+use crate::store::{Session, warn_unreadable};
 use crate::text::{count, excerpt, local_time, short, size};
 use crate::transcript::{Entry, Include, Message, Speaker, Title, may_hold_title, parse_line};
 
@@ -37,17 +37,18 @@ enum Found {
     Hit(Hit),
 }
 
-pub(crate) fn run(store: &Store, args: &SearchArgs) -> Result<String> {
+pub(crate) fn run(index: &mut Index<'_>, args: &SearchArgs) -> Result<String> {
     let started = Instant::now();
     let query = Query::parse(&args.query.join(" ")).context("the query has no words in it")?;
     let include = Include {
         tools: args.tools,
         summaries: args.summaries,
     };
-    let sessions = store.select(&args.scope)?;
+    let sessions = index.store.select(&args.scope)?;
 
     let wanted = Kinds::TITLE.and(wanted_messages(args));
-    let (found, unreadable) = Index::open(store).visit(&sessions, wanted, |_, line| {
+    let (found, unreadable) = index.visit(&sessions, wanted, |_, line| {
+        let line = line.text;
         if !may_hold_title(line) && !query.may_match(line) {
             return None;
         }

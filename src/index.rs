@@ -15,6 +15,7 @@ use std::io::{self, Write as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
@@ -31,6 +32,9 @@ const MAGIC: &[u8; 8] = b"srindex1";
 /// The index is written again once this much more has been looked at. Looking
 /// at less than this again takes no longer than writing would.
 const WORTH_SAVING: u64 = 1024 * 1024;
+/// How many of the last messages are in an outline. More than one, because what
+/// was typed while Claude was working is stored later than it was said.
+const OUTLINED: usize = 4;
 /// A part of a line is left out from this size on.
 const WORTH_SKIPPING: usize = 4096;
 /// Transcripts are told apart by samples of this many bytes: some spread over all
@@ -44,6 +48,9 @@ const WORTH_WAITING: u64 = 500_000_000;
 /// and how long that is believed.
 const WARMING: &str = "warming";
 const LONGEST_WARMING: Duration = Duration::from_secs(600);
+/// Fewer tasks than this are done one after the other. Starting the threads for
+/// more takes longer than reading a few lines.
+const FEW: usize = 4;
 /// How much one task reads.
 const BATCH: u64 = 1024 * 1024;
 
@@ -89,8 +96,40 @@ struct Place {
 /// Places in the order of the file, each written as the distance from the one before.
 #[derive(Debug, Default)]
 struct Track {
-    bytes: Vec<u8>,
+    bytes: Bytes,
     end: u64,
+}
+
+/// The bytes of a track. Most stay as they were saved, so they are not copied.
+#[derive(Debug)]
+enum Bytes {
+    Saved(Arc<Vec<u8>>, Range<usize>),
+    New(Vec<u8>),
+}
+
+impl Default for Bytes {
+    fn default() -> Self {
+        Self::New(Vec::new())
+    }
+}
+
+impl Bytes {
+    fn get(&self) -> &[u8] {
+        match self {
+            Self::Saved(all, range) => &all[range.clone()],
+            Self::New(bytes) => bytes,
+        }
+    }
+
+    fn to_mut(&mut self) -> &mut Vec<u8> {
+        if let Self::Saved(..) = self {
+            *self = Self::New(self.get().to_vec());
+        }
+        match self {
+            Self::New(bytes) => bytes,
+            Self::Saved(..) => unreachable!("it was just replaced"),
+        }
+    }
 }
 
 /// What is known about one transcript.
@@ -110,10 +149,31 @@ struct Record {
     unfinished: Option<Place>,
 }
 
+/// An index as it was saved, before it is known which sessions there are now.
+pub(crate) struct Saved {
+    file: Option<PathBuf>,
+    records: HashMap<String, Record>,
+}
+
+impl Saved {
+    pub(crate) fn load(projects: &Path) -> Self {
+        Self::load_from(default_file(projects))
+    }
+
+    fn load_from(file: Option<PathBuf>) -> Self {
+        // An index that is missing, damaged or unreadable is simply made again.
+        let records = file
+            .as_deref()
+            .and_then(|file| decode(fs::read(file).ok()?))
+            .unwrap_or_default();
+        Self { file, records }
+    }
+}
+
 /// The places of all transcripts that have been looked at.
 #[derive(Debug)]
 pub(crate) struct Index<'a> {
-    store: &'a Store,
+    pub store: &'a Store,
     /// Where the index is kept. Without a file it is made anew every time.
     file: Option<PathBuf>,
     records: HashMap<String, Record>,
@@ -127,16 +187,8 @@ pub(crate) struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    pub(crate) fn open(store: &'a Store) -> Self {
-        Self::open_at(store, default_file(&store.projects))
-    }
-
-    fn open_at(store: &'a Store, file: Option<PathBuf>) -> Self {
-        // An index that is missing, damaged or unreadable is simply made again.
-        let records: HashMap<String, Record> = file
-            .as_deref()
-            .and_then(|file| decode(&fs::read(file).ok()?))
-            .unwrap_or_default();
+    pub(crate) fn new(store: &'a Store, saved: Saved) -> Self {
+        let Saved { file, records } = saved;
         let sessions = keys_of(store);
         let is_outdated = records
             .keys()
@@ -166,16 +218,106 @@ impl<'a> Index<'a> {
     ) -> (Vec<Vec<T>>, Vec<&'s Session>)
     where
         T: Send,
-        F: Fn(&Session, &[u8]) -> Option<T> + Sync,
+        F: Fn(&Session, Line<'_>) -> Option<T> + Sync,
+    {
+        self.visit_places(sessions, |record| record.places(wanted), visit)
+    }
+
+    /// Calls `visit` on the few lines that tell what a session is: its titles,
+    /// the first request, the last answer and the last messages. Otherwise like
+    /// [`Self::visit`].
+    pub(crate) fn visit_outlines<'s, T, F>(
+        &mut self,
+        sessions: &[&'s Session],
+        visit: F,
+    ) -> (Vec<Vec<T>>, Vec<&'s Session>)
+    where
+        T: Send,
+        F: Fn(&Session, Line<'_>) -> Option<T> + Sync,
+    {
+        self.visit_places(sessions, Record::outline, visit)
+    }
+
+    /// Calls `visit` on the last lines of a session that hold something wanted,
+    /// on more and more of them until it is enough.
+    ///
+    /// Returns what it collected, in file order, and whether there is no more.
+    pub(crate) fn visit_last<T: Send>(
+        &mut self,
+        session: &Session,
+        wanted: Kinds,
+        visit: impl Fn(&Session, Line<'_>) -> Option<T> + Sync,
+        is_enough: impl Fn(&[T]) -> bool,
+    ) -> io::Result<(Vec<T>, bool)> {
+        if let Some(places) = self.places(session, wanted) {
+            let mut number = 32;
+            loop {
+                let start = places.len().saturating_sub(number);
+                let Some(found) = read_places(session, &places[start..], &visit) else {
+                    break;
+                };
+                if start == 0 || is_enough(&found) {
+                    return Ok((found, start == 0));
+                }
+                number *= 4;
+            }
+        }
+        // Where a line was not where it should be, the transcript is read in full.
+        self.records.remove(&self.key(session));
+        let (mut found, unreadable) = scan(&[session], visit);
+        match (found.pop(), unreadable.is_empty()) {
+            (Some(found), true) => Ok((found, true)),
+            _ => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+
+    /// Where the lines of a session are that hold something wanted.
+    pub(crate) fn offsets(&mut self, session: &Session, wanted: Kinds) -> Vec<u64> {
+        let places = self.places(session, wanted).unwrap_or_default();
+        places.into_iter().map(|place| place.offset).collect()
+    }
+
+    /// Reads the last line up to and including the one at `offset` that holds
+    /// something wanted. Nothing else of the session is read, however long it is.
+    pub(crate) fn at_or_before<T: Send>(
+        &mut self,
+        session: &Session,
+        wanted: Kinds,
+        offset: u64,
+        visit: impl Fn(&Session, Line<'_>) -> Option<T> + Sync,
+    ) -> Option<T> {
+        let places = self.places(session, wanted)?;
+        let next = places.partition_point(|place| place.offset <= offset);
+        read_places(session, &places[next.saturating_sub(1)..next], visit)?.pop()
+    }
+
+    fn places(&mut self, session: &Session, wanted: Kinds) -> Option<Vec<Place>> {
+        let record = self.look_at_what_is_new(&[session]).pop().flatten();
+        let places = record.as_ref().and_then(|record| record.places(wanted));
+        self.keep(&[session], vec![record]);
+        places
+    }
+
+    fn visit_places<'s, T, F>(
+        &mut self,
+        sessions: &[&'s Session],
+        choose: impl Fn(&Record) -> Option<Vec<Place>> + Sync,
+        visit: F,
+    ) -> (Vec<Vec<T>>, Vec<&'s Session>)
+    where
+        T: Send,
+        F: Fn(&Session, Line<'_>) -> Option<T> + Sync,
     {
         let mut records = self.look_at_what_is_new(sessions);
 
+        let places = map(&records, records.len() < FEW, |record| {
+            record.as_ref().and_then(&choose)
+        });
         // A batch without places stands for a session the index cannot help with.
-        let batches: Vec<(usize, Option<Vec<Place>>)> = records
-            .par_iter()
+        let batches: Vec<(usize, Option<Vec<Place>>)> = places
+            .into_iter()
             .enumerate()
-            .flat_map_iter(|(index, record)| {
-                let places = record.as_ref().and_then(|record| record.places(wanted));
+            .flat_map(|(index, places)| {
                 let batches = match places {
                     Some(places) => in_batches(places).into_iter().map(Some).collect(),
                     None => vec![None],
@@ -183,13 +325,11 @@ impl<'a> Index<'a> {
                 batches.into_iter().map(move |batch| (index, batch))
             })
             .collect();
-        let read: Vec<(usize, Option<Vec<T>>)> = batches
-            .into_par_iter()
-            .map(|(index, places)| {
-                let read = places.and_then(|places| read_places(sessions[index], &places, &visit));
-                (index, read)
-            })
-            .collect();
+        let is_little = batches.len() < FEW;
+        let read: Vec<(usize, Option<Vec<T>>)> = map(batches, is_little, |(index, places)| {
+            let read = places.and_then(|places| read_places(sessions[index], &places, &visit));
+            (index, read)
+        });
 
         let mut found: Vec<Option<Vec<T>>> = sessions.iter().map(|_| Some(Vec::new())).collect();
         for (index, read) in read {
@@ -221,11 +361,12 @@ impl<'a> Index<'a> {
             .iter()
             .map(|session| self.records.remove(&self.key(session)).unwrap_or_default())
             .collect();
-        let mut records: Vec<Option<(Record, Range<u64>)>> = sessions
-            .par_iter()
-            .zip(known)
-            .map(|(session, record)| record.resume(session).ok())
-            .collect();
+        let is_little = sessions.len() < FEW;
+        let known: Vec<_> = sessions.iter().zip(known).collect();
+        let mut records: Vec<Option<(Record, Range<u64>)>> =
+            map(known, is_little, |(session, record)| {
+                record.resume(session).ok()
+            });
 
         let pieces: Vec<(usize, Range<u64>)> = records
             .iter()
@@ -240,42 +381,49 @@ impl<'a> Index<'a> {
                 })
             })
             .collect();
-        let pieces: Vec<(usize, io::Result<Piece>)> = pieces
-            .into_par_iter()
-            .map(|(index, range)| (index, look_at_lines(&sessions[index].path, range)))
-            .collect();
+        let bytes: u64 = pieces
+            .iter()
+            .map(|(_, range)| range.end - range.start)
+            .sum();
+        let pieces: Vec<(usize, io::Result<Piece>)> =
+            map(pieces, bytes < BATCH, |(index, range)| {
+                (index, look_at_lines(&sessions[index].path, range))
+            });
         for (index, piece) in pieces {
             match (&mut records[index], piece) {
                 (Some((record, _)), Ok(piece)) => record.add(piece),
                 (record, _) => *record = None,
             }
         }
-        sessions
-            .par_iter()
-            .zip(records)
-            .map(|(session, record)| {
-                let (mut record, new) = record?;
-                if !new.is_empty() {
-                    record.fingerprint = fingerprint(&session.path, record.looked_at).ok()?;
-                }
-                Some(record)
-            })
-            .collect()
+        let records: Vec<_> = sessions.iter().zip(records).collect();
+        map(records, is_little, |(session, record)| {
+            let (mut record, new) = record?;
+            if !new.is_empty() {
+                record.fingerprint = fingerprint(&session.path, record.looked_at).ok()?;
+            }
+            Some(record)
+        })
     }
 
     /// Tells whether so much is new that looking at it would keep someone waiting.
     /// If so, that begins in the background.
     pub(crate) fn is_behind(&self, sessions: &[&Session]) -> bool {
         // Without a file, nothing would be gained by it.
-        let Some(file) = &self.file else {
-            return false;
-        };
-        let is_behind = self.new_bytes(sessions) > WORTH_WAITING;
+        let is_behind = self.file.is_some() && self.new_bytes(sessions) > WORTH_WAITING;
         if is_behind {
+            self.catch_up(sessions);
+        }
+        is_behind
+    }
+
+    /// Has what is new looked at in the background, when that is worth it.
+    pub(crate) fn catch_up(&self, sessions: &[&Session]) {
+        if let Some(file) = &self.file
+            && self.new_bytes(sessions) >= WORTH_SAVING
+        {
             // If this does not work, the next command does the same and takes longer.
             let _ = warm_in_background(file);
         }
-        is_behind
     }
 
     /// About how much of the given sessions has not been looked at yet.
@@ -371,15 +519,32 @@ fn warm_in_background(file: &Path) -> io::Result<()> {
 }
 
 /// Looks at every transcript, so that the next command finds the index ready.
-pub(crate) fn warm(store: &Store) -> String {
+pub(crate) fn warm(index: &mut Index<'_>) -> String {
+    let store = index.store;
     let subagents: Vec<Session> = store.sessions.iter().flat_map(Session::subagents).collect();
     let all: Vec<&Session> = store.sessions.iter().chain(&subagents).collect();
-    let mut index = Index::open(store);
     let (_, unreadable) = index.visit(&all, Kinds::NONE, |_, _| None::<()>);
     if let Some(file) = &index.file {
         let _ = fs::remove_file(file.with_extension(WARMING));
     }
     format!("{} transcripts are ready\n", all.len() - unreadable.len())
+}
+
+/// Does something with every item, at the same time unless it is little to do.
+fn map<I, R>(
+    items: I,
+    is_little: bool,
+    work: impl Fn(<I as IntoIterator>::Item) -> R + Sync + Send,
+) -> Vec<R>
+where
+    I: IntoIterator + IntoParallelIterator<Item = <I as IntoIterator>::Item>,
+    R: Send,
+{
+    if is_little {
+        items.into_iter().map(work).collect()
+    } else {
+        items.into_par_iter().map(work).collect()
+    }
 }
 
 /// How the records name the sessions there are.
@@ -458,6 +623,27 @@ impl Record {
         self.looked_at = self.looked_at.max(piece.end);
         // It begins in one piece and can go on through others, which then have none.
         self.unfinished = piece.unfinished.or(self.unfinished.take());
+    }
+
+    /// Returns the places that tell what a session is, or `None` when the record is damaged.
+    fn outline(&self) -> Option<Vec<Place>> {
+        let mut places = self.places(Kinds::TITLE.and(Kinds::USER).and(Kinds::CLAUDE))?;
+        let is_title = |place: &Place| place.kinds.overlaps(Kinds::TITLE);
+        let mut left = places.iter().filter(|place| !is_title(place)).count();
+        // More messages than that can have been typed while Claude was working.
+        let is_answer = |place: &&Place| place.kinds.overlaps(Kinds::CLAUDE);
+        let last_answer = places.iter().rfind(is_answer).map(|place| place.offset);
+        let mut has_request = false;
+        places.retain(|place| {
+            if is_title(place) {
+                return true;
+            }
+            left -= 1;
+            let is_first_request = !has_request && place.kinds.overlaps(Kinds::USER);
+            has_request |= is_first_request;
+            is_first_request || left < OUTLINED || Some(place.offset) == last_answer
+        });
+        Some(places)
     }
 
     /// Returns the places that hold something wanted, or `None` when the record is damaged.
@@ -602,17 +788,20 @@ fn in_batches(places: Vec<Place>) -> Vec<Vec<Place>> {
 fn read_places<T>(
     session: &Session,
     places: &[Place],
-    visit: impl Fn(&Session, &[u8]) -> Option<T>,
+    visit: impl Fn(&Session, Line<'_>) -> Option<T>,
 ) -> Option<Vec<T>> {
     let file = File::open(&session.path).ok()?;
     let length = file.metadata().ok()?.len();
     let mut buffer = Vec::new();
     let mut found = Vec::new();
     for place in places {
-        found.extend(visit(
-            session,
-            read_place(&file, length, place, &mut buffer)?,
-        ));
+        let line = Line {
+            offset: place.offset,
+            length: place.length,
+            is_finished: place.is_finished,
+            text: read_place(&file, length, place, &mut buffer)?,
+        };
+        found.extend(visit(session, line));
     }
     Some(found)
 }
@@ -719,20 +908,21 @@ impl Track {
     }
 
     fn push(&mut self, place: &Place) {
-        write_number(&mut self.bytes, place.offset - self.end);
-        write_number(&mut self.bytes, place.length);
+        let bytes = self.bytes.to_mut();
+        write_number(bytes, place.offset - self.end);
+        write_number(bytes, place.length);
         if place.spare.is_empty() {
-            self.bytes.push(place.kinds.0);
+            bytes.push(place.kinds.0);
         } else {
-            self.bytes.push(place.kinds.0 | Self::HAS_SPARE);
-            write_number(&mut self.bytes, place.spare.start);
-            write_number(&mut self.bytes, place.spare.end - place.spare.start);
+            bytes.push(place.kinds.0 | Self::HAS_SPARE);
+            write_number(bytes, place.spare.start);
+            write_number(bytes, place.spare.end - place.spare.start);
         }
         self.end = place.offset + place.length;
     }
 
     fn places(&self) -> Option<Vec<Place>> {
-        let mut reader = Reader(&self.bytes);
+        let mut reader = Reader(self.bytes.get());
         let mut places = Vec::new();
         let mut end = 0_u64;
         while !reader.0.is_empty() {
@@ -776,18 +966,27 @@ fn encode(records: &HashMap<String, Record>) -> Vec<u8> {
             .chain([&record.messages, &record.tools])
         {
             write_number(&mut body, track.end);
-            write_bytes(&mut body, &track.bytes);
+            write_bytes(&mut body, track.bytes.get());
         }
     }
     [MAGIC.as_slice(), &checksum(&body).to_le_bytes(), &body].concat()
 }
 
-fn decode(bytes: &[u8]) -> Option<HashMap<String, Record>> {
+fn decode(bytes: Vec<u8>) -> Option<HashMap<String, Record>> {
     let (sum, body) = bytes.strip_prefix(MAGIC)?.split_first_chunk::<8>()?;
     if checksum(body) != u64::from_le_bytes(*sum) {
         return None;
     }
-    let mut reader = Reader(body);
+    let start = bytes.len() - body.len();
+    let bytes = Arc::new(bytes);
+    let mut reader = Reader(&bytes[start..]);
+    let track = |reader: &mut Reader<'_>| {
+        let end = reader.number()?;
+        let length = reader.counted_bytes()?.len();
+        let after = bytes.len() - reader.0.len();
+        let bytes = Bytes::Saved(Arc::clone(&bytes), after - length..after);
+        Some(Track { bytes, end })
+    };
     let mut records = HashMap::new();
     for _ in 0..reader.number()? {
         let key = String::from_utf8(reader.counted_bytes()?.to_vec()).ok()?;
@@ -796,9 +995,9 @@ fn decode(bytes: &[u8]) -> Option<HashMap<String, Record>> {
             modified: reader.number()?,
             looked_at: reader.number()?,
             fingerprint: reader.number()?,
-            titles: [reader.track()?, reader.track()?],
-            messages: reader.track()?,
-            tools: reader.track()?,
+            titles: [track(&mut reader)?, track(&mut reader)?],
+            messages: track(&mut reader)?,
+            tools: track(&mut reader)?,
             unfinished: None,
         };
         records.insert(key, record);
@@ -846,13 +1045,6 @@ impl<'a> Reader<'a> {
         let length = usize::try_from(self.number()?).ok()?;
         self.bytes(length)
     }
-
-    fn track(&mut self) -> Option<Track> {
-        Some(Track {
-            end: self.number()?,
-            bytes: self.counted_bytes()?.to_vec(),
-        })
-    }
 }
 
 #[cfg(test)]
@@ -896,7 +1088,7 @@ mod tests {
         }
 
         fn store(&self) -> Store {
-            Store::open_at(&self.0.path().join("projects")).unwrap()
+            Store::open(&self.0.path().join("projects")).unwrap()
         }
 
         /// Reads all sessions through an index opened anew, and line by line,
@@ -904,7 +1096,7 @@ mod tests {
         fn check(&self) -> u64 {
             let store = self.store();
             let sessions: Vec<&Session> = store.sessions.iter().collect();
-            let mut index = Index::open_at(&store, Some(self.index_file()));
+            let mut index = Index::new(&store, Saved::load_from(Some(self.index_file())));
             index.piece = self.1;
             let (entries, unreadable) = index.visit(&sessions, all_messages(), read_entry);
             assert!(unreadable.is_empty());
@@ -931,12 +1123,12 @@ mod tests {
         kinds.into_iter().fold(Kinds::NONE, Kinds::and)
     }
 
-    fn read_entry(_: &Session, line: &[u8]) -> Option<Entry> {
-        parse_line(line, EVERYTHING)
+    fn read_entry(_: &Session, line: Line<'_>) -> Option<Entry> {
+        parse_line(line.text, EVERYTHING)
     }
 
-    fn read_changes(_: &Session, line: &[u8]) -> Option<ChangeSet> {
-        parse_changes(line)
+    fn read_changes(_: &Session, line: Line<'_>) -> Option<ChangeSet> {
+        parse_changes(line.text)
     }
 
     /// Of titles only the outcome counts, because the index visits just the latest ones.
@@ -1138,8 +1330,8 @@ mod tests {
         for at in 0..good.len() {
             let mut bad = good.clone();
             bad[at] ^= 0x55;
-            assert!(decode(&bad).is_none(), "byte {at}");
-            assert!(decode(&good[..at]).is_none(), "cut at {at}");
+            assert!(decode(bad).is_none(), "byte {at}");
+            assert!(decode(good[..at].to_vec()).is_none(), "cut at {at}");
         }
         let mut file = File::options().write(true).open(home.index_file()).unwrap();
         file.seek(SeekFrom::Start(40)).unwrap();
@@ -1160,7 +1352,7 @@ mod tests {
         );
         let known = |home: &Home| {
             let store = home.store();
-            let mut index = Index::open_at(&store, Some(home.index_file()));
+            let mut index = Index::new(&store, Saved::load_from(Some(home.index_file())));
             let subagents: Vec<Session> =
                 store.sessions.iter().flat_map(Session::subagents).collect();
             let all: Vec<&Session> = store.sessions.iter().chain(&subagents).collect();
@@ -1183,6 +1375,76 @@ mod tests {
     }
 
     #[test]
+    fn the_last_lines_and_the_outline_are_what_reading_everything_gives() {
+        let home = Home::new();
+        let path = home.transcript("a");
+        append(
+            &path,
+            &((0..200).flat_map(lines).collect::<Vec<_>>().join("\n") + "\n"),
+        );
+        let store = home.store();
+        let session = &store.sessions[0];
+        let wanted = Kinds::USER.and(Kinds::CLAUDE);
+        let all = scan(&[session], read_entry).0.pop().unwrap();
+        let is_from = |entry: &Entry, speaker| matches!(entry, Entry::Message(message) if message.speaker == speaker);
+        let said = |entry: &Entry| is_from(entry, Speaker::User) || is_from(entry, Speaker::Claude);
+        let messages: Vec<&Entry> = all.iter().filter(|entry| said(entry)).collect();
+
+        let mut index = Index::new(&store, Saved::load_from(Some(home.index_file())));
+        for number in [1, 40, 399, 400, 5000] {
+            let read = index.visit_last(session, wanted, read_entry, |found| found.len() >= number);
+            let (found, is_whole) = read.unwrap();
+            assert!(found.len() >= number.min(messages.len()));
+            assert_eq!(is_whole, found.len() == messages.len());
+            let last = &messages[messages.len() - found.len()..];
+            assert!(found.iter().eq(last.iter().copied()));
+        }
+
+        let is_said =
+            |line: Line<'_>| parse_line(line.text, EVERYTHING).is_some_and(|entry| said(&entry));
+        let offsets = scan(&[session], |_, line| is_said(line).then_some(line.offset));
+        let offsets = offsets.0.concat();
+        assert_eq!(index.offsets(session, wanted), offsets);
+        for at in [0, 1, 57, 398, 399] {
+            let this = index.at_or_before(session, wanted, offsets[at] + 1, read_entry);
+            assert_eq!(this.as_ref(), Some(messages[at]));
+        }
+
+        let outline = index
+            .visit_outlines(&[session], read_entry)
+            .0
+            .pop()
+            .unwrap();
+        let outlined: Vec<&Entry> = outline.iter().filter(|entry| said(entry)).collect();
+        assert_eq!(outlined[0], messages[0]);
+        assert_eq!(outlined[1..], messages[messages.len() - OUTLINED..]);
+        assert_eq!(outline.len(), outlined.len() + 2, "and both titles");
+        // The last answer is among them, whatever was typed while Claude was working.
+        let typed = r#"{"type":"user","uuid":"q","timestamp":"2026-01-01T00:00:00Z","message":{"content":"and this"}}"#;
+        append(&path, &format!("{typed}\n").repeat(OUTLINED + 2));
+        let store = home.store();
+        let mut index = Index::new(&store, Saved::load_from(None));
+        let outline = index.visit_outlines(&[&store.sessions[0]], read_entry).0;
+        let last_answer = messages
+            .iter()
+            .rfind(|entry| is_from(entry, Speaker::Claude));
+        assert!(outline[0].contains(last_answer.unwrap()));
+        // Changed behind the back of the index, it is read in full.
+        let text = fs::read(&path).unwrap();
+        fs::write(&path, [b"{}\n", &text[..text.len() - 3]].concat()).unwrap();
+        let read = index
+            .visit_last(session, wanted, read_entry, |_| false)
+            .unwrap();
+        assert!(read.1 && !read.0.is_empty());
+        fs::remove_file(&path).unwrap();
+        assert!(
+            index
+                .visit_last(session, wanted, read_entry, |_| false)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn the_next_command_forgets_a_deleted_session() {
         let home = Home::new();
         for name in ["kept", "deleted"] {
@@ -1197,7 +1459,7 @@ mod tests {
         fs::remove_file(home.transcript("deleted")).unwrap();
         let store = home.store();
         let sessions: Vec<&Session> = store.sessions.iter().collect();
-        let mut index = Index::open_at(&store, Some(home.index_file()));
+        let mut index = Index::new(&store, Saved::load_from(Some(home.index_file())));
         index.visit(&sessions, Kinds::USER, read_entry);
         assert!(names("kept") && !names("deleted"));
     }
