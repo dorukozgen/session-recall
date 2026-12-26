@@ -14,7 +14,7 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repository/Cargo.toml" | head -
 cache="$work/cache/session-recall/$version"
 
 # Only these programs exist, so that nothing real is used by accident.
-for tool in sh sed mkdir rm mv cat chmod tr sha256sum shasum cp sleep find touch; do
+for tool in sh sed mkdir rmdir rm mv cat chmod tr sha256sum shasum cp sleep find touch; do
     path=$(command -v "$tool") && ln -s "$path" "$work/system/$tool"
 done
 
@@ -70,6 +70,7 @@ on() {
 }
 start() {
     $exec env -i HOME="$work/home" XDG_CACHE_HOME="$work/cache" ${FROM_SOURCE:+SESSION_RECALL_FROM_SOURCE=1} \
+        CLAUDE_PLUGIN_OPTION_AUTOMATIC="${CLAUDE_PLUGIN_OPTION_AUTOMATIC:-true}" \
         PATH="${ONLY:-$work/tools:$work/system}" "$plugin/bin/session-recall" "$@"
 }
 exec=
@@ -224,6 +225,33 @@ touch -t 202001010000 "$cache/preparing"
 run hello
 check "one that was killed long ago is not" 'says "gnu: hello"'
 check "and what it left is gone" '[ ! -e "$cache/preparing" ]'
+
+on Linux x86_64
+mkdir -p "$cache/preparing" "$cache/clearing"
+touch -t 202001010000 "$cache/preparing" "$cache/clearing"
+run hello
+check "nor one that was killed while clearing up" \
+    'says "gnu: hello" && [ ! -e "$cache/preparing" ] && [ ! -e "$cache/clearing" ]'
+
+# Several at once find the same old folder. Each has to get the program, from one download.
+on Linux x86_64
+touch "$work/slow"
+mkdir -p "$cache/preparing"
+touch -t 202001010000 "$cache/preparing"
+for session in 1 2 3 4; do start "from $session" >"$work/out$session" 2>&1 & done
+wait
+rm "$work/slow"
+check "four at once clear it up together" \
+    '[ "$(grep -l "gnu: from" "$work"/out? | grep -c .)" = 4 ] && [ "$(downloads)" = 1 ]'
+
+on Linux x86_64
+export CLAUDE_PLUGIN_OPTION_AUTOMATIC=false
+run hook
+sleep 1
+check "when turned off, nothing is prepared by itself" '[ -z "$output" ] && [ "$(downloads)" = 0 ]'
+run hello
+check "but a command still gets the program" 'says "gnu: hello"'
+unset CLAUDE_PLUGIN_OPTION_AUTOMATIC
 
 on Linux x86_64
 echo "a file, where the folder should be" >"$work/cache"
