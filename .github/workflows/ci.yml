@@ -26,6 +26,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - name: The benchmark still works
+        run: cargo bench --locked -- --size 20
       - name: The launcher builds and runs the program
         run: SESSION_RECALL_FROM_SOURCE=1 bin/session-recall --version
 
