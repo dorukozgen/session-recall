@@ -224,7 +224,8 @@ impl<'a> Index<'a> {
     }
 
     /// Calls `visit` on the few lines that tell what a session is: its titles,
-    /// the first request and the last messages. Otherwise like [`Self::visit`].
+    /// the first request, the last answer and the last messages. Otherwise like
+    /// [`Self::visit`].
     pub(crate) fn visit_outlines<'s, T, F>(
         &mut self,
         sessions: &[&'s Session],
@@ -629,6 +630,9 @@ impl Record {
         let mut places = self.places(Kinds::TITLE.and(Kinds::USER).and(Kinds::CLAUDE))?;
         let is_title = |place: &Place| place.kinds.overlaps(Kinds::TITLE);
         let mut left = places.iter().filter(|place| !is_title(place)).count();
+        // More messages than that can have been typed while Claude was working.
+        let is_answer = |place: &&Place| place.kinds.overlaps(Kinds::CLAUDE);
+        let last_answer = places.iter().rfind(is_answer).map(|place| place.offset);
         let mut has_request = false;
         places.retain(|place| {
             if is_title(place) {
@@ -637,7 +641,7 @@ impl Record {
             left -= 1;
             let is_first_request = !has_request && place.kinds.overlaps(Kinds::USER);
             has_request |= is_first_request;
-            is_first_request || left < OUTLINED
+            is_first_request || left < OUTLINED || Some(place.offset) == last_answer
         });
         Some(places)
     }
@@ -1382,7 +1386,8 @@ mod tests {
         let session = &store.sessions[0];
         let wanted = Kinds::USER.and(Kinds::CLAUDE);
         let all = scan(&[session], read_entry).0.pop().unwrap();
-        let said = |entry: &Entry| matches!(entry, Entry::Message(message) if [Speaker::User, Speaker::Claude].contains(&message.speaker));
+        let is_from = |entry: &Entry, speaker| matches!(entry, Entry::Message(message) if message.speaker == speaker);
+        let said = |entry: &Entry| is_from(entry, Speaker::User) || is_from(entry, Speaker::Claude);
         let messages: Vec<&Entry> = all.iter().filter(|entry| said(entry)).collect();
 
         let mut index = Index::new(&store, Saved::load_from(Some(home.index_file())));
@@ -1414,6 +1419,16 @@ mod tests {
         assert_eq!(outlined[0], messages[0]);
         assert_eq!(outlined[1..], messages[messages.len() - OUTLINED..]);
         assert_eq!(outline.len(), outlined.len() + 2, "and both titles");
+        // The last answer is among them, whatever was typed while Claude was working.
+        let typed = r#"{"type":"user","uuid":"q","timestamp":"2026-01-01T00:00:00Z","message":{"content":"and this"}}"#;
+        append(&path, &format!("{typed}\n").repeat(OUTLINED + 2));
+        let store = home.store();
+        let mut index = Index::new(&store, Saved::load_from(None));
+        let outline = index.visit_outlines(&[&store.sessions[0]], read_entry).0;
+        let last_answer = messages
+            .iter()
+            .rfind(|entry| is_from(entry, Speaker::Claude));
+        assert!(outline[0].contains(last_answer.unwrap()));
         // Changed behind the back of the index, it is read in full.
         let text = fs::read(&path).unwrap();
         fs::write(&path, [b"{}\n", &text[..text.len() - 3]].concat()).unwrap();

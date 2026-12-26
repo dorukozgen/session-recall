@@ -216,7 +216,9 @@ pub(crate) fn latest(index: &mut Index<'_>, question: &Question<'_>) -> Option<S
     };
     // One in which Claude said nothing was opened and closed again.
     let session = sessions.into_iter().take(5).find(|session| {
-        let said = |_: &Session, _: Line<'_>| Some(());
+        let said = |session: &Session, line: Line<'_>| {
+            read_message(session, line).filter(|message| message.speaker == Speaker::Claude)
+        };
         let index = &mut *report.index;
         let said = index.visit_last(session, Kinds::CLAUDE, said, |said| !said.is_empty());
         said.is_ok_and(|(said, _)| !said.is_empty())
@@ -388,8 +390,13 @@ fn pick(candidates: &[Candidate]) -> Vec<&Candidate> {
     if let Some(best) = best
         && picked.iter().all(|other| other.fit < best.fit)
     {
-        picked.truncate(SHOWN - 1);
-        picked.push(best);
+        let is_same = |other: &&Candidate| (other.session, other.turn) == (best.session, best.turn);
+        if let Some(same) = picked.iter().position(is_same) {
+            picked[same] = best;
+        } else {
+            picked.truncate(SHOWN - 1);
+            picked.push(best);
+        }
     }
     picked
 }
@@ -405,10 +412,9 @@ fn share_room(shown: &[&Candidate]) -> Vec<usize> {
     let best = shown.first().map_or(1.0, |best| best.score);
     let claims = shown.iter().map(|one| (one.score / best).powi(6));
     let all: f64 = claims.clone().sum();
-    let rooms = claims.map(|claim| ROOM * claim / all);
-    rooms
-        .map(|room| room.clamp(LEAST_ROOM, MOST_ROOM) as usize)
-        .collect()
+    let left = ROOM - LEAST_ROOM * number(shown.len());
+    let rooms = claims.map(|claim| LEAST_ROOM + left * claim / all);
+    rooms.map(|room| room.min(MOST_ROOM) as usize).collect()
 }
 
 /// Whether a question is about files or changes, in a few languages.
@@ -618,5 +624,66 @@ impl Report<'_, '_> {
         if let Some(changed) = changed_for(self.index, self.sessions[n], request, self.scope) {
             let _ = writeln!(self.out, "Files that were changed:\n{changed}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(turn: usize, score: f64, fit: f64) -> Candidate {
+        let message = Message {
+            id: format!("turn {turn}, score {score}, fit {fit}"),
+            time: String::new(),
+            cwd: None,
+            speaker: Speaker::Claude,
+            text: format!("{turn} {score} {fit}"),
+        };
+        Candidate {
+            session: 0,
+            offset: 0,
+            turn,
+            message,
+            spots: Vec::new(),
+            fit,
+            score,
+        }
+    }
+
+    #[test]
+    fn there_is_never_more_room_than_there_should_be() {
+        let share = |scores: &[f64]| {
+            let candidates = scores.iter().map(|&score| candidate(0, score, score));
+            let candidates: Vec<Candidate> = candidates.collect();
+            share_room(&candidates.iter().collect::<Vec<_>>())
+        };
+        assert_eq!(share(&[]), [0; 0]);
+        assert_eq!(share(&[0.7]), [3000]);
+        assert_eq!(share(&[0.7; 10]), [550; 10]);
+        let two_ahead = share(&[1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
+        assert!(two_ahead.iter().sum::<usize>() <= 5500, "{two_ahead:?}");
+        assert!(two_ahead[1] > 1800 && two_ahead[2] >= 160, "{two_ahead:?}");
+    }
+
+    #[test]
+    fn an_exchange_is_shown_once_by_the_message_that_fits_best() {
+        let ids = |picked: &[&Candidate]| -> Vec<String> {
+            let ids = picked.iter().map(|one| one.message.id.clone());
+            ids.collect()
+        };
+        // Its request is ahead for some other reason.
+        let candidates = [
+            candidate(1, 1.0, 0.5),
+            candidate(1, 0.9, 0.8),
+            candidate(2, 0.8, 0.6),
+        ];
+        let expected = ["turn 1, score 0.9, fit 0.8", "turn 2, score 0.8, fit 0.6"];
+        assert_eq!(ids(&pick(&candidates)), expected);
+        // The one that fits best is shown even when ten others are ahead of it.
+        let mut candidates: Vec<Candidate> = (0..12).map(|n| candidate(n, 1.0, 0.5)).collect();
+        candidates.push(candidate(12, 0.1, 0.9));
+        let picked = pick(&candidates);
+        assert_eq!(picked.len(), SHOWN);
+        assert_eq!(picked[SHOWN - 1].turn, 12);
     }
 }
