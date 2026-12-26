@@ -294,5 +294,15 @@ if [ ! -w "$cache" ]; then
 fi
 chmod 755 "$cache"
 
+# A full disk: the file can be made, but nothing be written to it.
+if [ -e /dev/full ]; then
+    on Linux x86_64
+    mkdir -p "$cache"
+    ln -s /dev/full "$cache/preparing"
+    run hello
+    check "on a full disk it stops, and leaves no lock" \
+        '[ $code = 1 ] && says "nothing can be written" && is_clean && [ ! -L "$cache/preparing" ]'
+fi
+
 echo "$checks checks, $failed failed"
 [ "$failed" = 0 ]

@@ -126,12 +126,11 @@ is_old() {
     [ -n "$(find "$1" -prune -mmin +60 2>/dev/null || find "$1" -prune -mtime +0 2>/dev/null)" ]
 }
 
-# Makes a file that says who made it, or fails when it is there. The shell does
-# this in one step, so of several processes only one can. With mkdir that is not so
-# everywhere: the one of uutils, which comes with Ubuntu, can tell two of them that
-# they made the folder.
+# Makes a file, or fails when it is there. The shell does this in one step, so of
+# several processes only one can. With mkdir that is not so everywhere: the one of
+# uutils, which comes with Ubuntu, can tell two of them that they made the folder.
 take() {
-    (set -C && echo $$ >"$1") 2>/dev/null
+    (set -C && : >"$1") 2>/dev/null
 }
 
 # Takes away what an interrupted preparation left behind. Only one process does
@@ -165,6 +164,12 @@ prepare() {
     fi
     [ ! -e "$lock" ] || clear_old
     take "$lock" || return 2
+    # When the disk is full, the lock must not stay behind without an owner.
+    if ! echo $$ 2>/dev/null >"$lock"; then
+        rm -f "$lock"
+        say "nothing can be written to $cache"
+        return 1
+    fi
     trap clean_up EXIT
     trap 'exit 1' HUP INT TERM
     # Somebody else can have been quicker.
