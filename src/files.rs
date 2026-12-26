@@ -200,16 +200,17 @@ impl Request {
 /// Scratch files are not what someone means by "the files we changed".
 fn is_temporary(path: &str, cwd: Option<&str>) -> bool {
     let is_in_temp = |path: &str| {
-        [
-            "/tmp",
-            "/private/tmp",
-            "/var/folders",
-            "/private/var/folders",
-        ]
-        .iter()
-        .any(|folder| Path::new(path).starts_with(folder))
+        path.contains(r"\AppData\Local\Temp\")
+            || [
+                "/tmp/",
+                "/private/tmp/",
+                "/var/folders/",
+                "/private/var/folders/",
+            ]
+            .iter()
+            .any(|folder| path.starts_with(folder))
     };
-    is_in_temp(path) && !cwd.is_some_and(is_in_temp)
+    is_in_temp(path) && !cwd.is_some_and(|cwd| is_in_temp(&format!("{cwd}/")))
 }
 
 fn render(groups: &[Group<'_>], args: &FilesArgs, scope: &str) -> String {
@@ -293,5 +294,22 @@ fn render_request(out: &mut String, session: &Session, request: &Request, is_ful
             "      {} (--full shows all)",
             count(hidden, "more file", "more files")
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch_files_are_temporary_unless_the_project_is_too() {
+        assert!(is_temporary("/tmp/x/try.py", Some("/home/u/shop")));
+        assert!(is_temporary(
+            r"C:\Users\u\AppData\Local\Temp\claude\try.py",
+            Some(r"C:\shop")
+        ));
+        assert!(!is_temporary("/tmp/shop/src/a.rs", Some("/tmp/shop")));
+        assert!(!is_temporary("/home/u/tmp/a.rs", Some("/home/u")));
+        assert!(!is_temporary("/tmpfiles/a.rs", None));
     }
 }
