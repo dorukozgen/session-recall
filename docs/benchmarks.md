@@ -101,7 +101,7 @@ Where Claude Code alone was wrong, it said that it has no record and did not loo
 
 The questions were asked in an empty folder, not in the project they are about. In that project, Claude Code alone would probably have looked in the right place first.
 
-The same questions in the desktop app, one subagent for each question and each set of tools, once:
+The same questions in the desktop app, one subagent for each question and each set of tools, once. The automatic part of session-recall was not at work here: Claude read the skill and then ran the command.
 
 | Question | The app's tools | session-recall 0.3.0 |
 |---|---:|---:|
@@ -128,7 +128,7 @@ Both were called by turns, one call at a time, for three rounds. The times are f
 | the same, 1.5 GB | 39 ms (29-46) | 37 ms (36-41) |
 | A command that does nothing | | 32 ms (32-39) |
 
-Lists and the ends of sessions were the one thing where the app was faster than 0.3.0. Now nearly all of the time is what running any command costs Claude.
+With 0.3.0 the app was a little faster at listing a few sessions, at showing how most of them ended and at showing what was said earlier. Now nearly all of the time is what running any command costs Claude.
 
 More kinds of searches, with 0.3.0:
 

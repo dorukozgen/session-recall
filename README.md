@@ -158,13 +158,13 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 
 | | Claude Code alone | With session-recall |
 |---|---:|---:|
-| Twelve questions, asked the way people ask weeks later | 1 right, 205 s | **11 right, 158 s** |
+| Twelve questions about earlier work | 1 right, 205 s | **11 right, 158 s** |
 | Five more in the desktop app, with its session tools | 2 right, 1802 s | **5 right, 230 s** |
 | Search every session, tool output included | 6.7 s | **0.4 s** |
 | List the sessions | 42 ms | 45 ms |
 | Show how the largest session ended | 39 ms | 37 ms |
 
-Of 84 such questions, the right place was shown for 94%, and for 85% it was in front of Claude before it started.
+Claude wrote these questions, from conversations picked at random, the way the same person would ask weeks later. The twelve were chosen because their answers can be checked. Of all 84, the right place was shown for 94%, and for 85% it was in front of Claude before it started.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
