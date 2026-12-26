@@ -8,6 +8,7 @@ pub mod cli;
 mod files;
 mod hook;
 mod index;
+mod language;
 mod lines;
 mod list;
 mod query;
