@@ -36,6 +36,12 @@ Messages typed while Claude was working are stored differently, as attachments. 
 5. Matches rank by how close together the words are (a phrase, near, anywhere in the message), then by date.
 6. Copies of a message in resumed or forked sessions are shown once.
 
+## Listing sessions, and how one ended
+
+The name of a session and its last message are near the end of its file, because Claude Code repeats the name as a session goes on. So `list`, and `read` with a session id alone, begin with the last 128 KB and go four times further back until they have what they need, if necessary to the start of the file. The first message, which stands in for a missing name, is looked for from the start in the same way.
+
+The price is that a long session does not show how many messages it has.
+
 ## Changed files
 
 Claude Code stores what a tool changed next to the tool's result: the patch of an edit, and for a shell command the files that differ after it ran. `files` reads those records. It does not guess from the text of commands.

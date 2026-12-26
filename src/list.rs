@@ -2,79 +2,62 @@
 
 use std::cmp::Reverse;
 use std::fmt::Write as _;
+use std::io;
 use std::time::Instant;
 
 use anyhow::Result;
 use jiff::Timestamp;
+use rayon::prelude::*;
 
 use crate::cli::ListArgs;
 use crate::query::Query;
 use crate::redact::clean;
-use crate::scan::{Session, Store, scan, warn_unreadable};
+use crate::scan::{Session, Store, read_end, read_start, warn_unreadable};
 use crate::text::{count, excerpt, local_time, size};
 use crate::transcript::{Entry, Include, Speaker, Title, parse_line};
 
 /// Characters of the first message that stand in for a missing title.
 const TITLE_LENGTH: usize = 80;
 
-enum Found {
-    Title {
-        text: String,
-        is_custom: bool,
-    },
-    Message {
-        time: String,
-        cwd: Option<String>,
-        asked: Option<String>,
-    },
-}
-
 struct Summary<'a> {
     session: &'a Session,
     label: String,
     title: String,
-    last: Option<Timestamp>,
-    asked: usize,
+    last: Timestamp,
 }
 
 pub(crate) fn run(store: &Store, args: &ListArgs) -> Result<String> {
     let started = Instant::now();
-    let sessions = store.select(&args.scope)?;
-    let (found, unreadable) = scan(&sessions, |_, line| {
-        match parse_line(line, Include::default())? {
-            Entry::Title { text, is_custom } => Some(Found::Title { text, is_custom }),
-            Entry::Message(message) => Some(Found::Message {
-                time: message.time,
-                cwd: message.cwd,
-                asked: (message.speaker == Speaker::User).then_some(message.text),
-            }),
-        }
-    });
-    warn_unreadable(&unreadable);
-
     let query = Query::parse(&args.words.join(" "));
-    let mut summaries: Vec<Summary<'_>> = sessions
-        .iter()
-        .zip(found)
-        .filter_map(|(session, found)| summarize(session, found, query.as_ref()))
-        .filter(|summary| args.scope.contains(summary.last))
+    let results: Vec<(&Session, io::Result<Option<Summary<'_>>>)> = store
+        .select(&args.scope)?
+        .into_par_iter()
+        .map(|session| (session, summarize(session, query.as_ref())))
         .collect();
+
+    let mut summaries = Vec::new();
+    let mut unreadable = Vec::new();
+    for (session, result) in results {
+        match result {
+            Ok(summary) => summaries.extend(summary),
+            Err(_) => unreadable.push(session),
+        }
+    }
+    warn_unreadable(&unreadable);
+    summaries.retain(|summary| args.scope.contains(Some(summary.last)));
     summaries.sort_by_key(|summary| Reverse(summary.last));
 
-    let bytes: u64 = sessions.iter().map(|session| session.len).sum();
-    let seconds = started.elapsed().as_secs_f64();
     let mut out = format!(
-        "{} ({}, {seconds:.1} s)\n\n",
+        "{} ({:.2} s)\n\n",
         count(summaries.len(), "session", "sessions"),
-        size(bytes)
+        started.elapsed().as_secs_f64()
     );
     for summary in summaries.iter().take(args.limit) {
         let _ = writeln!(
             out,
-            "{}  {}  {:>12}  {:>7}  {}{}",
-            local_time(summary.last),
+            "{}  {}  {:>7}  {}{}",
+            local_time(Some(summary.last)),
             summary.session.short_id(),
-            count(summary.asked, "request", "requests"),
             size(summary.session.len),
             summary.label,
             summary.title,
@@ -89,45 +72,64 @@ pub(crate) fn run(store: &Store, args: &ListArgs) -> Result<String> {
 }
 
 /// Sums up a session, or returns `None` when it is empty or does not match.
-fn summarize<'a>(
-    session: &'a Session,
-    found: Vec<Found>,
-    query: Option<&Query>,
-) -> Option<Summary<'a>> {
+///
+/// Only the ends of the file are read. Claude Code keeps repeating the title as
+/// a session goes on, so the latest one is near the end, as is the last message.
+fn summarize<'a>(session: &'a Session, query: Option<&Query>) -> io::Result<Option<Summary<'a>>> {
+    let (entries, _) = read_end(
+        session,
+        |line| parse_line(line, Include::default()),
+        |entries| {
+            let has = |test: fn(&Entry) -> bool| entries.iter().any(test);
+            has(|entry| matches!(entry, Entry::Title { .. })) && has(|entry| time(entry).is_some())
+        },
+    )?;
+    let Some(last) = entries.iter().filter_map(time).max() else {
+        return Ok(None);
+    };
     let mut title = Title::default();
-    let mut first_asked = None;
-    let mut last_cwd = None;
-    let mut last = None;
-    let mut count = 0;
-    for found in found {
-        match found {
-            Found::Title { text, is_custom } => title.update(text, is_custom),
-            Found::Message { time, cwd, asked } => {
-                last = last.max(time.parse().ok());
-                last_cwd = cwd.or(last_cwd);
-                if let Some(asked) = asked {
-                    count += 1;
-                    first_asked.get_or_insert(asked);
-                }
-            }
+    let mut cwd = None;
+    for entry in entries {
+        match entry {
+            Entry::Title { text, is_custom } => title.update(text, is_custom),
+            Entry::Message(message) => cwd = message.cwd.or(cwd),
         }
     }
-    last?;
-    let label = session.label(last_cwd.as_deref());
-    let first_asked = first_asked.unwrap_or_default();
-    if let Some(query) = query {
-        query.find(&format!("{} {label} {first_asked}", title.quoted()))?;
-    }
-    let title = if title.is_empty() && !first_asked.is_empty() {
-        format!("  {}", excerpt(&clean(&first_asked), 0, TITLE_LENGTH))
-    } else {
+    let label = session.label(cwd.as_deref());
+
+    let is_match = |text: &str| query.is_none_or(|query| query.find(text).is_some());
+    let named = format!("{}  {label}", title.quoted());
+    let title = if !title.is_empty() && is_match(&named) {
         title.quoted()
+    } else {
+        let first = read_start(session, first_request)?.unwrap_or_default();
+        if !is_match(&format!("{named}  {first}")) {
+            return Ok(None);
+        }
+        if title.is_empty() && !first.is_empty() {
+            format!("  {}", excerpt(&clean(&first), 0, TITLE_LENGTH))
+        } else {
+            title.quoted()
+        }
     };
-    Some(Summary {
+    Ok(Some(Summary {
         session,
         label,
         title,
         last,
-        asked: count,
-    })
+    }))
+}
+
+fn time(entry: &Entry) -> Option<Timestamp> {
+    match entry {
+        Entry::Message(message) => message.time.parse().ok(),
+        Entry::Title { .. } => None,
+    }
+}
+
+fn first_request(line: &[u8]) -> Option<String> {
+    match parse_line(line, Include::default())? {
+        Entry::Message(message) if message.speaker == Speaker::User => Some(message.text),
+        _ => None,
+    }
 }

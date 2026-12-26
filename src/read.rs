@@ -2,13 +2,14 @@
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::ops::Range;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::cli::ReadArgs;
 use crate::redact::clean;
-use crate::scan::{Session, Store, scan};
-use crate::text::{local_time, short, truncate};
+use crate::scan::{Session, Store, read_end, scan};
+use crate::text::{count, local_time, short, truncate};
 use crate::transcript::{Entry, Include, Message, parse_line};
 
 /// Characters shown of a message, unless `--full` is given.
@@ -17,50 +18,81 @@ const MESSAGE_LIMIT: usize = 1500;
 const TARGET_LIMIT: usize = 8000;
 
 pub(crate) fn run(store: &Store, args: &ReadArgs) -> Result<String> {
-    let (session_id, message_id) = match args.reference.split_once(':') {
-        Some((session, message)) => (session, Some(message)),
-        None => (args.reference.as_str(), None),
+    let include = Include {
+        tools: args.tools,
+        summaries: false,
+    };
+    let Some((session_id, message_id)) = args.reference.split_once(':') else {
+        return show_end(store.resolve(&args.reference)?, include, args);
     };
     let session = store.resolve(session_id)?;
-    let messages = load(
-        session,
-        Include {
-            tools: args.tools,
-            summaries: false,
-        },
-    )?;
-    let Some(message_id) = message_id else {
-        return render(session, &messages, None, args);
-    };
+    let messages = load(session, include)?;
     if let Some(target) = position(&messages, message_id)? {
-        return render(session, &messages, Some(target), args);
+        return Ok(show_around(session, &messages, target, args));
     }
     // The reference may come from a search that also covered tools and summaries.
-    let messages = load(
-        session,
-        Include {
-            tools: true,
-            summaries: true,
-        },
-    )?;
+    let include = Include {
+        tools: true,
+        summaries: true,
+    };
+    let messages = load(session, include)?;
     match position(&messages, message_id)? {
-        Some(target) => render(session, &messages, Some(target), args),
+        Some(target) => Ok(show_around(session, &messages, target, args)),
         None => bail!("no message {message_id} in session {}", session.short_id()),
     }
 }
 
+/// Shows the last messages, without reading a long session from its start.
+fn show_end(session: &Session, include: Include, args: &ReadArgs) -> Result<String> {
+    let wanted = args.before.saturating_add(args.after).max(1);
+    let (messages, is_whole) = read_end(
+        session,
+        |line| message(line, include),
+        // One more than is shown tells whether there are earlier ones.
+        |found| found.iter().map(|m| &m.id).collect::<HashSet<_>>().len() > wanted,
+    )
+    .with_context(|| format!("cannot read {}", session.path.display()))?;
+    let messages = without_repeats(messages);
+    if messages.is_empty() {
+        bail!("session {} has no messages", session.short_id());
+    }
+    let end = messages.len();
+    let start = end.saturating_sub(wanted);
+    let place = if is_whole {
+        format!("messages {}-{end} of {end}", start + 1)
+    } else {
+        format!("the last {}", count(end - start, "message", "messages"))
+    };
+    Ok(render(session, &messages, start..end, None, &place, args))
+}
+
+fn show_around(session: &Session, messages: &[Message], target: usize, args: &ReadArgs) -> String {
+    let start = target.saturating_sub(args.before);
+    let end = target.saturating_add(args.after).saturating_add(1);
+    let end = end.min(messages.len());
+    let place = format!("messages {}-{end} of {}", start + 1, messages.len());
+    render(session, messages, start..end, Some(target), &place, args)
+}
+
 fn load(session: &Session, include: Include) -> Result<Vec<Message>> {
-    let (mut found, unreadable) = scan(&[session], |_, line| match parse_line(line, include)? {
-        Entry::Message(message) => Some(message),
-        Entry::Title { .. } => None,
-    });
+    let (mut found, unreadable) = scan(&[session], |_, line| message(line, include));
     if !unreadable.is_empty() {
         bail!("cannot read {}", session.path.display());
     }
-    let mut messages = found.pop().unwrap_or_default();
+    Ok(without_repeats(found.pop().unwrap_or_default()))
+}
+
+fn message(line: &[u8], include: Include) -> Option<Message> {
+    match parse_line(line, include)? {
+        Entry::Message(message) => Some(message),
+        Entry::Title { .. } => None,
+    }
+}
+
+fn without_repeats(mut messages: Vec<Message>) -> Vec<Message> {
     let mut seen = HashSet::new();
     messages.retain(|message| seen.insert(message.id.clone()));
-    Ok(messages)
+    messages
 }
 
 fn position(messages: &[Message], prefix: &str) -> Result<Option<usize>> {
@@ -75,29 +107,15 @@ fn position(messages: &[Message], prefix: &str) -> Result<Option<usize>> {
 fn render(
     session: &Session,
     messages: &[Message],
+    shown: Range<usize>,
     target: Option<usize>,
+    place: &str,
     args: &ReadArgs,
-) -> Result<String> {
-    if messages.is_empty() {
-        bail!("session {} has no messages", session.short_id());
-    }
-    let (start, end) = if let Some(target) = target {
-        let end = target.saturating_add(args.after).saturating_add(1);
-        (target.saturating_sub(args.before), end.min(messages.len()))
-    } else {
-        let wanted = args.before.saturating_add(args.after).max(1);
-        (messages.len().saturating_sub(wanted), messages.len())
-    };
-
+) -> String {
+    let Range { start, end } = shown;
     let id = session.short_id();
     let label = session.label(messages[start].cwd.as_deref());
-    let mut out = format!(
-        "{}  session {}\nmessages {}-{end} of {}\n",
-        label,
-        session.id,
-        start + 1,
-        messages.len()
-    );
+    let mut out = format!("{label}  session {}\n{place}\n", session.id);
     for (index, message) in messages.iter().enumerate().take(end).skip(start) {
         let is_target = target == Some(index);
         let limit = match (args.full, is_target) {
@@ -129,5 +147,5 @@ fn render(
             short(&messages[end - 1].id)
         );
     }
-    Ok(out)
+    out
 }

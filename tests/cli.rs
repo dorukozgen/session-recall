@@ -498,7 +498,7 @@ fn files_counts_the_changes_of_a_fork_once() {
 fn list_shows_sessions_newest_first() {
     let out = Home::new().run(&["list"]);
     assert!(out.starts_with("2 sessions ("), "{out}");
-    let shop = "2026-12-01 10:03  aaaaaaaa    2 requests     1 KB  /work/shop  \"Checkout work\"";
+    let shop = "2026-12-01 10:03  aaaaaaaa     1 KB  /work/shop  \"Checkout work\"";
     assert!(out.contains(shop), "{out}");
     let blog = out.find("/work/blog  plan for the blog").unwrap();
     assert!(blog < out.find(shop).unwrap(), "{out}");
@@ -519,5 +519,63 @@ fn list_finds_a_session_by_its_name() {
     assert!(
         home.run(&["list", "--limit", "1"])
             .contains("1 earlier session not shown")
+    );
+}
+
+/// A session of a few megabytes: a name at the very start, many messages, and
+/// at the end a long stretch of lines that hold none.
+fn home_with_a_long_session() -> Home {
+    let home = Home(tempfile::tempdir().unwrap());
+    let mut lines = vec![title("Long haul")];
+    for n in 0..3000 {
+        let time = format!("2026-12-01T{:02}:{:02}:00.000Z", n / 60 % 24, n % 60);
+        let time = time.replace("-01T", &format!("-{:02}T", 1 + n / 1440));
+        let text = format!("message number {n} {}", "x".repeat(300));
+        lines.push(message(
+            "user",
+            &format!("{n:08}"),
+            &time,
+            "/work/long",
+            &text,
+        ));
+    }
+    let filler = format!(r#"{{"type":"other","data":"{}"}}"#, "y".repeat(1000));
+    lines.extend(std::iter::repeat_n(filler, 900));
+    home.write("-work-long", ALPHA, &lines);
+    home
+}
+
+#[test]
+fn read_shows_the_end_of_a_long_session() {
+    let home = home_with_a_long_session();
+    let out = home.run(&["read", "aaaaaaaa", "--before", "2", "--after", "1"]);
+    assert!(out.contains("\nthe last 3 messages\n"), "{out}");
+    assert!(
+        !out.contains("number 2996 ") && out.contains("number 2997 "),
+        "{out}"
+    );
+    assert!(out.contains("number 2999 "), "{out}");
+    assert!(
+        out.contains("earlier: session-recall read aaaaaaaa:00002997"),
+        "{out}"
+    );
+    let all = home.run(&["read", "aaaaaaaa", "--before", "5000"]);
+    assert!(
+        all.contains("\nmessages 1-3000 of 3000\n"),
+        "{}",
+        &all[..200]
+    );
+}
+
+#[test]
+fn list_finds_a_name_and_a_first_message_far_from_the_end() {
+    let home = home_with_a_long_session();
+    let out = home.run(&["list"]);
+    assert!(out.contains("2026-12-03 01:59  aaaaaaaa"), "{out}");
+    assert!(out.contains("/work/long  \"Long haul\""), "{out}");
+    assert!(home.run(&["list", "number", "0"]).starts_with("1 session "));
+    assert!(
+        home.run(&["list", "number", "2999"])
+            .starts_with("0 sessions ")
     );
 }
