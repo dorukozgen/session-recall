@@ -8,8 +8,9 @@
 //!
 //! The made-up history is the same on every run and is shaped like a real one:
 //! a few huge sessions among many small ones, and very little conversation
-//! among pictures, tool output and bookkeeping. What a command prints is checked, so a fast wrong answer does not count. With
-//! `--mine` nothing from your sessions is printed, only times.
+//! among pictures, tool output and bookkeeping. What a command prints is
+//! checked, so a fast wrong answer does not count. With `--mine` nothing from
+//! your sessions is printed, only times.
 
 #![allow(
     clippy::unwrap_used,
@@ -20,7 +21,7 @@ use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write as _};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -76,14 +77,13 @@ fn bench_made_up(megabytes: usize) {
     let largest = session_id(0);
     let largest = &largest[..8];
     let around = format!("{largest}:{}", &needle_id(0)[..8]);
-    let bench = Bench {
-        home: Some(home.path()),
-    };
+    let bench = Bench::new(Some(home.path()));
     println!(
         "{SESSIONS} sessions, {megabytes} MB, {} threads\n",
         threads()
     );
     print_header();
+    bench.time_first(&["search", NEEDLE], "3 matches in 3 sessions");
     bench.time("search", &["search", NEEDLE], "3 matches in 3 sessions");
     bench.time(
         "search --tools",
@@ -94,6 +94,11 @@ fn bench_made_up(megabytes: usize) {
         "search --project (1 session)",
         &["search", NEEDLE, "--project", "project-10"],
         "1 match in 1 session",
+    );
+    bench.time(
+        "recall",
+        &["recall", "where is the copper lantern?"],
+        NEEDLE,
     );
     bench.time("list", &["list"], "100 sessions");
     bench.time(
@@ -117,29 +122,38 @@ fn bench_made_up(megabytes: usize) {
         &["files"],
         "requests changed files (100 sessions",
     );
+    bench.time_hook(
+        "hook, a message that points back",
+        "Where did we put the copper lantern?",
+        NEEDLE,
+    );
+    bench.time_hook("hook, any other message", "Fix the failing test.", "");
 }
 
 fn bench_mine(words: &[&str]) {
-    let bench = Bench { home: None };
-    let list = bench.run(&["list", "--limit", "1"]).0;
+    let bench = Bench::new(None);
+    let list = bench.run(&["list", "--limit", "1"], "").0;
     println!(
         "{}, {} threads\n",
         list.split(" (").next().unwrap(),
         threads()
     );
-    let newest = list
-        .lines()
-        .nth(2)
-        .and_then(|line| line.split("  ").nth(1))
-        .unwrap_or_default();
+    let newest = list.lines().nth(2).and_then(|line| line.split("  ").nth(1));
+    let newest = newest.unwrap_or_default();
     let search: Vec<&str> = [&["search"], words].concat();
     let search_tools: Vec<&str> = [&["search", "--tools"], words].concat();
+    let recall: Vec<&str> = [&["recall"], words].concat();
     print_header();
+    bench.time_first(&search, "");
     bench.time("search", &search, "");
     bench.time("search --tools", &search_tools, "");
+    bench.time("recall", &recall, "");
     bench.time("list", &["list"], "session");
     bench.time("read, end of the newest session", &["read", newest], newest);
     bench.time("files, every session", &["files"], "");
+    let question = format!("Do you remember {}?", words.join(" "));
+    bench.time_hook("hook, a message that points back", &question, "");
+    bench.time_hook("hook, any other message", "Fix the failing test.", "");
 }
 
 fn threads() -> usize {
@@ -153,31 +167,65 @@ fn print_header() {
 struct Bench<'a> {
     /// The folder to use in place of `~/.claude`.
     home: Option<&'a Path>,
+    /// Where the index goes. The one in everyday use is left alone.
+    cache: tempfile::TempDir,
 }
 
-impl Bench<'_> {
+impl<'a> Bench<'a> {
+    fn new(home: Option<&'a Path>) -> Self {
+        let cache = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        Self { home, cache }
+    }
+
     /// Times a command and prints a row of the table.
     fn time(&self, name: &str, args: &[&str], expected: &str) {
-        let (output, _) = self.run(args);
+        self.time_with_input(name, args, "", expected);
+    }
+
+    /// Times what happens when a message is sent.
+    fn time_hook(&self, name: &str, message: &str, expected: &str) {
+        let event = format!(r#"{{"hook_event_name":"UserPromptSubmit","prompt":"{message}"}}"#);
+        self.time_with_input(name, &["hook"], &event, expected);
+    }
+
+    fn time_with_input(&self, name: &str, args: &[&str], input: &str, expected: &str) {
+        let (output, _) = self.run(args, input);
         assert!(
             output.contains(expected),
             "{args:?} should print {expected:?}, not:\n{output}"
         );
-        let mut times: Vec<Duration> = (0..RUNS).map(|_| self.run(args).1).collect();
-        times.sort_unstable();
-        let [median, fastest, slowest] =
-            [RUNS / 2, 0, RUNS - 1].map(|index| format!("{} ms", times[index].as_millis()));
-        println!("| {name} | {median} | {fastest} | {slowest} |");
+        print_row(name, (0..RUNS).map(|_| self.run(args, input).1).collect());
     }
 
-    fn run(&self, args: &[&str]) -> (String, Duration) {
+    /// Times a search that has to look at everything, because nothing is known yet.
+    fn time_first(&self, args: &[&str], expected: &str) {
+        let first = || {
+            for file in fs::read_dir(self.cache.path()).unwrap() {
+                fs::remove_dir_all(file.unwrap().path()).unwrap();
+            }
+            let (output, time) = self.run(args, "");
+            assert!(output.contains(expected), "{output}");
+            time
+        };
+        print_row("the very first search", (0..3).map(|_| first()).collect());
+    }
+
+    fn run(&self, args: &[&str], input: &str) -> (String, Duration) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_session-recall"));
-        command.args(args);
+        command
+            .args(args)
+            .env("XDG_CACHE_HOME", self.cache.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         if let Some(home) = self.home {
             command.env("CLAUDE_CONFIG_DIR", home);
         }
         let started = Instant::now();
-        let output = command.output().unwrap();
+        let mut process = command.spawn().unwrap();
+        // A command that does not read its input may be gone already.
+        let _ = process.stdin.take().unwrap().write_all(input.as_bytes());
+        let output = process.wait_with_output().unwrap();
         let time = started.elapsed();
         assert!(
             output.status.success(),
@@ -186,6 +234,13 @@ impl Bench<'_> {
         );
         (String::from_utf8(output.stdout).unwrap(), time)
     }
+}
+
+fn print_row(name: &str, mut times: Vec<Duration>) {
+    times.sort_unstable();
+    let [median, fastest, slowest] = [times.len() / 2, 0, times.len() - 1]
+        .map(|index| format!("{} ms", times[index].as_millis()));
+    println!("| {name} | {median} | {fastest} | {slowest} |");
 }
 
 /// Numbers that look random but are the same on every run.
