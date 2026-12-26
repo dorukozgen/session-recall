@@ -10,9 +10,10 @@ use jiff::Timestamp;
 use rayon::prelude::*;
 
 use crate::cli::ListArgs;
+use crate::lines::{read_end, read_start};
 use crate::query::Query;
 use crate::redact::clean;
-use crate::scan::{Session, Store, read_end, read_start, warn_unreadable};
+use crate::store::{Session, Store, warn_unreadable};
 use crate::text::{count, excerpt, local_time, size};
 use crate::transcript::{Entry, Include, Speaker, Title, parse_line};
 

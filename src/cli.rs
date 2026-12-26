@@ -6,7 +6,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ToSpan, ZonedDateTime};
 
-/// Search and read your past Claude Code sessions.
+/// Recall what was said and done in your past Claude Code sessions.
 #[derive(Debug, Parser)]
 #[command(version, about)]
 pub struct Cli {
@@ -26,10 +26,13 @@ pub enum Command {
     List(ListArgs),
     /// Show which files were changed, and what the user had asked for
     Files(FilesArgs),
+    /// Look at everything once, so that the next command is fast. The plugin runs this
+    #[command(hide = true)]
+    Warm,
 }
 
 /// Which sessions and which period to look at.
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Clone, Args)]
 pub struct Scope {
     /// Only projects whose path contains this text ("." is the current folder)
     #[arg(short, long)]

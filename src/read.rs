@@ -7,8 +7,10 @@ use std::ops::Range;
 use anyhow::{Context, Result, bail};
 
 use crate::cli::ReadArgs;
+use crate::index::{Index, Kinds};
+use crate::lines::read_end;
 use crate::redact::clean;
-use crate::scan::{Session, Store, read_end, scan};
+use crate::store::{Session, Store};
 use crate::text::{count, local_time, short, truncate};
 use crate::transcript::{Entry, Include, Message, parse_line};
 
@@ -26,7 +28,7 @@ pub(crate) fn run(store: &Store, args: &ReadArgs) -> Result<String> {
         return show_end(store.resolve(&args.reference)?, include, args);
     };
     let session = store.resolve(session_id)?;
-    let messages = load(session, include)?;
+    let messages = load(store, session, include)?;
     if let Some(target) = position(&messages, message_id)? {
         return Ok(show_around(session, &messages, target, args));
     }
@@ -35,7 +37,7 @@ pub(crate) fn run(store: &Store, args: &ReadArgs) -> Result<String> {
         tools: true,
         summaries: true,
     };
-    let messages = load(session, include)?;
+    let messages = load(store, session, include)?;
     match position(&messages, message_id)? {
         Some(target) => Ok(show_around(session, &messages, target, args)),
         None => bail!("no message {message_id} in session {}", session.short_id()),
@@ -74,8 +76,16 @@ fn show_around(session: &Session, messages: &[Message], target: usize, args: &Re
     render(session, messages, start..end, Some(target), &place, args)
 }
 
-fn load(session: &Session, include: Include) -> Result<Vec<Message>> {
-    let (mut found, unreadable) = scan(&[session], |_, line| message(line, include));
+fn load(store: &Store, session: &Session, include: Include) -> Result<Vec<Message>> {
+    let mut wanted = Kinds::USER.and(Kinds::CLAUDE);
+    if include.tools {
+        wanted = wanted.and(Kinds::TOOL);
+    }
+    if include.summaries {
+        wanted = wanted.and(Kinds::SUMMARY);
+    }
+    let mut index = Index::open(store);
+    let (mut found, unreadable) = index.visit(&[session], wanted, |_, line| message(line, include));
     if !unreadable.is_empty() {
         bail!("cannot read {}", session.path.display());
     }

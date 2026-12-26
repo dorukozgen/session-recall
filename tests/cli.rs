@@ -86,8 +86,10 @@ impl Home {
         command
             .args(args)
             .env("CLAUDE_CONFIG_DIR", self.0.path())
+            .env("XDG_CACHE_HOME", self.0.path().join("cache"))
             .env("TZ", "UTC")
-            .env_remove("CLAUDE_CODE_SESSION_ID");
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CLAUDE_PLUGIN_OPTION_AUTOMATIC");
         command
     }
 

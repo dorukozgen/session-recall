@@ -1,189 +1,31 @@
-//! Finds transcripts and reads them in parallel.
+//! Reads transcripts line by line, in parallel or from either end.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::path::Path;
 
-use anyhow::{Context, Result, bail};
-use jiff::Timestamp;
 use memchr::memchr;
 use rayon::prelude::*;
 
-use crate::cli::Scope;
-use crate::query::fold;
-use crate::redact::clean;
-use crate::text::{home_relative, short};
+use crate::store::Session;
 
 /// Large files are split so that one of them cannot keep a single thread busy.
-const CHUNK: u64 = 16 * 1024 * 1024;
+pub(crate) const CHUNK: u64 = 16 * 1024 * 1024;
 /// How much is read at a time. The buffer only grows for a line that is longer.
 const BLOCK: usize = 512 * 1024;
 /// How much of a file's end or start is tried first, before four times as much.
-const FIRST_TRY: u64 = 128 * 1024;
+const FIRST_TRY: u64 = 32 * 1024;
 
-/// The folder where Claude Code keeps its sessions.
-#[derive(Debug)]
-pub(crate) struct Store {
-    /// Every session, in no particular order.
-    pub sessions: Vec<Session>,
-}
-
-/// One transcript file.
-#[derive(Debug)]
-pub(crate) struct Session {
-    pub id: String,
-    pub path: PathBuf,
-    /// The project path as Claude Code encodes it in a folder name.
-    pub project: String,
-    pub len: u64,
-    pub modified: SystemTime,
-}
-
-impl Session {
-    /// The part of the id used in references.
-    pub(crate) fn short_id(&self) -> &str {
-        short(&self.id)
-    }
-}
-
-impl Store {
-    pub(crate) fn open() -> Result<Self> {
-        let config = match std::env::var_os("CLAUDE_CONFIG_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => std::env::home_dir()
-                .context("cannot find the home folder")?
-                .join(".claude"),
-        };
-        Self::open_at(&config.join("projects"))
-    }
-
-    fn open_at(projects: &Path) -> Result<Self> {
-        let folders = fs::read_dir(projects)
-            .with_context(|| format!("cannot read sessions in {}", projects.display()))?;
-        let mut sessions = Vec::new();
-        for folder in folders {
-            let folder = folder?;
-            // Anything unreadable or already gone is not a session we can search.
-            let Ok(files) = fs::read_dir(folder.path()) else {
-                continue;
-            };
-            let project = folder.file_name().to_string_lossy().into_owned();
-            sessions.extend(
-                files
-                    .flatten()
-                    .filter_map(|file| Session::from_file(&file, &project)),
-            );
-        }
-        Ok(Self { sessions })
-    }
-
-    /// Picks the sessions worth opening.
-    pub(crate) fn select(&self, scope: &Scope) -> Result<Vec<&Session>> {
-        let current = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
-        let here = match scope.project.as_deref() {
-            Some(".") => Some(encode_project(&std::env::current_dir()?.to_string_lossy())),
-            _ => None,
-        };
-        // A folder may be spelled with or without the accents the user types.
-        let project = scope.project.as_deref().map(|project| {
-            [project.to_lowercase(), fold(project)].map(|project| encode_project(&project))
-        });
-        Ok(self
-            .sessions
-            .iter()
-            .filter(|session| scope.include_current || current.as_deref() != Some(&session.id))
-            .filter(|session| match (&here, &project) {
-                (Some(here), _) => session.project == *here,
-                (None, Some(project)) => {
-                    let folder = session.project.to_lowercase();
-                    project.iter().any(|project| folder.contains(project))
-                }
-                (None, None) => true,
-            })
-            // A file last written before the period cannot hold anything from it.
-            .filter(|session| {
-                scope.since.is_none_or(|since| {
-                    Timestamp::try_from(session.modified).is_ok_and(|modified| modified >= since)
-                })
-            })
-            .collect())
-    }
-
-    /// Finds the one session whose id begins with `prefix`.
-    pub(crate) fn resolve(&self, prefix: &str) -> Result<&Session> {
-        if prefix.len() < 4 {
-            bail!("{prefix:?} is too short, use an id printed by search or list");
-        }
-        let found: Vec<&Session> = self
-            .sessions
-            .iter()
-            .filter(|session| session.id.starts_with(prefix))
-            .collect();
-        match found.as_slice() {
-            [] => bail!("no session begins with {prefix:?}"),
-            [session] => Ok(session),
-            several => {
-                let ids: Vec<&str> = several.iter().map(|session| session.id.as_str()).collect();
-                bail!("several sessions begin with {prefix:?}: {}", ids.join(", "))
-            }
-        }
-    }
-}
-
-impl Session {
-    /// Where the session ran, given the folder one of its lines names.
-    pub(crate) fn label(&self, cwd: Option<&str>) -> String {
-        clean(&cwd.map_or_else(|| self.project.clone(), home_relative))
-    }
-
-    /// The transcripts of the subagents this session started.
-    pub(crate) fn subagents(&self) -> Vec<Self> {
-        let folder = self.path.with_extension("").join("subagents");
-        // Most sessions have none.
-        let Ok(files) = fs::read_dir(folder) else {
-            return Vec::new();
-        };
-        files
-            .flatten()
-            .filter_map(|file| Self::from_file(&file, &self.project))
-            .collect()
-    }
-
-    fn from_file(file: &fs::DirEntry, project: &str) -> Option<Self> {
-        let path = file.path();
-        if path.extension()? != "jsonl" {
-            return None;
-        }
-        let info = file.metadata().ok().filter(fs::Metadata::is_file)?;
-        Some(Self {
-            id: path.file_stem()?.to_str()?.to_owned(),
-            project: project.to_owned(),
-            len: info.len(),
-            modified: info.modified().ok()?,
-            path,
-        })
-    }
-}
-
-/// Tells the user which sessions are missing from the result.
-pub(crate) fn warn_unreadable(sessions: &[&Session]) {
-    for session in sessions {
-        eprintln!(
-            "session-recall: skipped {}, it cannot be read",
-            session.path.display()
-        );
-    }
-}
-
-/// Encodes a path the way Claude Code names its project folders.
-pub(crate) fn encode_project(path: &str) -> String {
-    path.encode_utf16()
-        .map(|unit| match u8::try_from(unit) {
-            Ok(byte) if byte.is_ascii_alphanumeric() => char::from(byte),
-            _ => '-',
-        })
-        .collect()
+/// A line of a transcript and where it is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Line<'a> {
+    pub offset: u64,
+    /// The length in the file, without the line end.
+    pub length: u64,
+    /// Whether a line end follows. The last line of a file can still be in the making.
+    pub is_finished: bool,
+    /// The content, without white space at the end.
+    pub text: &'a [u8],
 }
 
 /// Calls `visit` on every line of the given sessions.
@@ -209,7 +51,7 @@ where
             let session = sessions[index];
             let mut found = Vec::new();
             let read = for_each_line(&session.path, start, end, |line| {
-                found.extend(visit(session, line));
+                found.extend(visit(session, line.text));
             });
             (index, read.map(|()| found))
         })
@@ -243,7 +85,7 @@ pub(crate) fn read_end<T>(
         let start = session.len.saturating_sub(length);
         let mut found = Vec::new();
         for_each_line(&session.path, start, session.len, |line| {
-            found.extend(visit(line));
+            found.extend(visit(line.text));
         })?;
         if start == 0 || is_enough(&found) {
             return Ok((found, start == 0));
@@ -262,7 +104,7 @@ pub(crate) fn read_start<T>(
         let mut found = None;
         for_each_line(&session.path, 0, end.min(session.len), |line| {
             if found.is_none() {
-                found = visit(line);
+                found = visit(line.text);
             }
         })?;
         if found.is_some() || end >= session.len {
@@ -273,11 +115,11 @@ pub(crate) fn read_start<T>(
 }
 
 /// Visits the lines that begin in `start..end`, following the last one past `end`.
-fn for_each_line(
+pub(crate) fn for_each_line(
     path: &Path,
     start: u64,
     end: u64,
-    mut visit: impl FnMut(&[u8]),
+    mut visit: impl FnMut(Line<'_>),
 ) -> io::Result<()> {
     let mut file = File::open(path)?;
     // Starting one byte early tells a line that begins at `start` from the tail of another.
@@ -306,10 +148,15 @@ fn for_each_line(
                 if line_offset >= end {
                     return Ok(());
                 }
-                visit(buffer[line..line_end].trim_ascii_end());
+                visit(Line {
+                    offset: line_offset,
+                    length: length_between(line, line_end),
+                    is_finished: true,
+                    text: buffer[line..line_end].trim_ascii_end(),
+                });
             }
             is_tail = false;
-            line_offset += (line_end + 1 - line) as u64;
+            line_offset += length_between(line, line_end) + 1;
             line = line_end + 1;
             searched = line;
         }
@@ -318,7 +165,12 @@ fn for_each_line(
         }
         if read == 0 {
             if !is_tail && line < filled {
-                visit(buffer[line..filled].trim_ascii_end());
+                visit(Line {
+                    offset: line_offset,
+                    length: length_between(line, filled),
+                    is_finished: false,
+                    text: buffer[line..filled].trim_ascii_end(),
+                });
             }
             return Ok(());
         }
@@ -333,9 +185,16 @@ fn for_each_line(
     }
 }
 
+fn length_between(start: usize, end: usize) -> u64 {
+    (end - start) as u64
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "a failed setup should fail the test")]
 mod tests {
+    use std::fs;
+    use std::time::SystemTime;
+
     use super::*;
 
     #[test]
@@ -350,7 +209,7 @@ mod tests {
             for n in 0..len.div_ceil(size) {
                 let (start, end) = (n * size, ((n + 1) * size).min(len));
                 for_each_line(&path, start, end, |line| {
-                    seen.push(String::from_utf8(line.to_vec()).unwrap());
+                    seen.push(String::from_utf8(line.text.to_vec()).unwrap());
                 })
                 .unwrap();
             }
@@ -366,7 +225,7 @@ mod tests {
         let lines: Vec<String> = lengths.iter().map(|&length| "x".repeat(length)).collect();
         fs::write(&path, lines.join("\n") + "\n").unwrap();
         let mut seen = Vec::new();
-        for_each_line(&path, 0, u64::MAX, |line| seen.push(line.len())).unwrap();
+        for_each_line(&path, 0, u64::MAX, |line| seen.push(line.text.len())).unwrap();
         assert_eq!(seen, lengths);
     }
 
@@ -398,11 +257,5 @@ mod tests {
             Some(19_999)
         );
         assert_eq!(read_start(&session, at_least(20_000)).unwrap(), None);
-    }
-
-    #[test]
-    fn project_folders_are_named_like_claude_code_names_them() {
-        assert_eq!(encode_project("/home/a/my_app.rs"), "-home-a-my-app-rs");
-        assert_eq!(encode_project("/ş"), "--");
     }
 }
