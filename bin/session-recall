@@ -1,0 +1,30 @@
+#!/bin/sh
+# Runs session-recall. The first run of each version builds it from source, so
+# the repository carries no binaries and works on every platform Rust supports.
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/session-recall/$version"
+program="$cache/session-recall"
+
+if [ ! -x "$program" ]; then
+    cargo=$(command -v cargo || printf '%s' "$HOME/.cargo/bin/cargo")
+    if [ ! -x "$cargo" ]; then
+        echo "session-recall: the first run needs Rust, install it from https://rustup.rs" >&2
+        exit 1
+    fi
+    echo "session-recall: building version $version, this happens once..." >&2
+    mkdir -p "$cache"
+    # Built in a folder of its own and moved into place, so that two sessions
+    # starting at the same time cannot run a half-written program.
+    build=$(mktemp -d "$cache/build.XXXXXX")
+    trap 'rm -rf "$build"' EXIT
+    "$cargo" build --release --locked --quiet \
+        --manifest-path "$root/Cargo.toml" --target-dir "$build" >&2
+    mv -f "$build/release/session-recall" "$program"
+    rm -rf "$build"
+    trap - EXIT
+fi
+
+exec "$program" "$@"

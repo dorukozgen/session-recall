@@ -1,0 +1,15 @@
+{
+  "name": "dorukozgen",
+  "description": "Claude Code plugins by Doruk Özgen.",
+  "owner": {
+    "name": "Doruk Özgen",
+    "url": "https://github.com/dorukozgen"
+  },
+  "plugins": [
+    {
+      "name": "session-recall",
+      "source": "./",
+      "description": "Search and read your past Claude Code sessions."
+    }
+  ]
+}
