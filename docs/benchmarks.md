@@ -123,12 +123,12 @@ Both were called by turns, one call at a time. The times are from the log and ru
 | In a session of the app | The app's tools | session-recall |
 |---|---:|---:|
 | Search for two words, three such searches | 6.72 s (1.54-8.68) | **0.36 s** (0.08-0.40) |
-| List 5 sessions | 41 ms (35-54), 4.3 KB | **38 ms** (33-50), 0.8 KB |
+| List 5 sessions | 39 ms (29-68), 4.3 KB | 39 ms (32-79), 0.8 KB |
 | Show how a session ended, 51 MB | 115 ms (26-224) | 39 ms (39-82) |
 | the same, 1.5 GB | 39 ms (29-46) | 37 ms (36-41) |
-| A command that does nothing | | 33 ms (28-36) |
+| A command that does nothing | | 33 ms (24-89) |
 
-Ten rounds with 0.5.0 for the list and the command that does nothing, three with 0.4.0 for the rest. Before 0.5.0 the app was a little faster at listing a few sessions: 42 ms, and 45 with 0.4.0. Now nearly all of the time is what running any command costs Claude. The [next section](#which-sessions-there-are) is about doing without one.
+Thirty rounds with 0.5.0 for the list and the command that does nothing, three with 0.4.0 for the rest. The app was a little faster at listing a few sessions before, 42 ms and not 45. Now there is no difference that could be measured, and hardly anything is left to gain: nearly all of the time is what running any command costs Claude. The [next section](#which-sessions-there-are) is about doing without one.
 
 More kinds of searches, with 0.3.0:
 
@@ -208,17 +208,17 @@ Median times with version 0.4.0, and with 0.5.0 for the lists. The real history 
 | `search --tools` | 106 ms | 343 ms | 112 ms (154) |
 | `search --project`, one session | 5 ms | 8 ms |  |
 | `recall` | 10 ms | 19 ms | 20 ms (45) |
-| `list` | 7 ms | 7 ms | 5 ms (12) |
-| `list <name>` | 8 ms | 11 ms | 13 ms (14) |
+| `list` | 3 ms | 4 ms | 4 ms (12) |
+| `list <name>` | 6 ms | 9 ms | 9 ms (12) |
 | `read`, end of a session | 4 ms | 5 ms | 4 ms (29) |
 | `read`, around a match in the largest | 7 ms | 13 ms |  |
 | `files`, largest session | 12 ms | 26 ms |  |
 | `files`, every session | 19 ms | 50 ms | 78 ms (82) |
 | A message that points to earlier work | 13 ms | 23 ms | 21 ms (25) |
-| A message that asks for the sessions | 7 ms | 7 ms | 8 ms |
+| A message that asks for the sessions | 4 ms | 4 ms | 5 ms |
 | Any other message | 5 ms | 5 ms | 5 ms (5) |
 
-By turns with 0.3.0, so that both had the same conditions, the end of a session of 1.5 GB took 6.6 ms and not 47, that of one of 51 MB 6.2 ms and not 36, and `recall` 21 ms and not 29. `search` was as fast as before. By turns with 0.4.0, version 0.5.0 lists 5 sessions in 4.7 ms and not 13.0, 20 in 5.4 ms and not 12.5, and those of one project in 2.4 ms and not 4.4. The other commands take as long as before.
+By turns with 0.3.0, so that both had the same conditions, the end of a session of 1.5 GB took 6.6 ms and not 47, that of one of 51 MB 6.2 ms and not 36, and `recall` 21 ms and not 29. `search` was as fast as before. By turns with 0.4.0, version 0.5.0 lists 5 sessions in 3.1 ms and not 11.0, 20 in 3.5 ms and not 11.6, and those of one project in 2.5 ms and not 3.8. The other commands take as long as before.
 
 The first search looks at every line and builds the index. It was measured three times, each without an index and without a run to warm up. After that, only what is new is looked at. When there is more than 500 MB of that, a message does not wait for it: it is looked at in the background, and that message gets nothing.
 

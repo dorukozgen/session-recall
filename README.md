@@ -178,7 +178,7 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 | Five more in the desktop app, with its session tools | 2 right, 1802 s | **5 right, 230 s** |
 | Three about which sessions there are, three times each | 2 of 9 right, 88 s | **9 of 9 right, 56 s** |
 | Search every session, tool output included | 6.7 s | **0.4 s** |
-| List the sessions with a command | 41 ms | **38 ms** |
+| List the sessions with a command | 39 ms | 39 ms |
 | Show how the largest session ended | 39 ms | 37 ms |
 
 Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The twelve were chosen because their answers can be checked. Of all 84, the right place was shown for 94%, and for 85% it was in front of Claude before it started.
