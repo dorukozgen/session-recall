@@ -1,0 +1,236 @@
+#!/bin/sh
+# Takes every path through bin/session-recall, with the system, the network and
+# the compiler replaced by stand-ins. Run it as: sh tests/launcher.sh
+set -u
+
+repository=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+plugin="$work/a plugin"
+mkdir -p "$plugin/bin" "$work/tools" "$work/system" "$work/server"
+cp "$repository/bin/session-recall" "$plugin/bin/"
+cp "$repository/Cargo.toml" "$plugin/"
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repository/Cargo.toml" | head -n 1)
+cache="$work/cache/session-recall/$version"
+
+# Only these programs exist, so that nothing real is used by accident.
+for tool in sh sed mkdir rm mv cat chmod tr sha256sum shasum cp sleep find touch; do
+    path=$(command -v "$tool") && ln -s "$path" "$work/system/$tool"
+done
+
+# A stand-in for the program of one platform, which says what it was called with.
+program() {
+    cat <<END
+#!/bin/sh
+[ "\$1" = --version ] && { echo "session-recall $2"; exit; }
+[ "\$1" = warm ] && { echo warm >"$work/warmed"; exit; }
+echo "$1: \$*"
+END
+}
+publish() {
+    for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin \
+        aarch64-apple-darwin x86_64-pc-windows-gnu.exe; do
+        program "$target" "$version" >"$work/server/session-recall-$target"
+    done
+    sums
+}
+sums() {
+    (cd "$work/server" && { sha256sum -- * 2>/dev/null || shasum -a 256 -- *; }) >"$plugin/checksums.txt"
+}
+
+cat >"$work/tools/curl" <<END
+#!/bin/sh
+for argument; do case \$argument in https://*) url=\$argument ;; esac; done
+while [ \$# -gt 0 ]; do [ "\$1" = --output ] && output=\$2; shift; done
+echo "\$url" >>"$work/urls"
+[ -e "$work/offline" ] && exit 6
+[ -e "$work/slow" ] && sleep 2
+cp "$work/server/\${url##*/}" "\$output"
+END
+cat >"$work/cargo" <<END
+#!/bin/sh
+pwd >>"$work/built-in"
+while [ \$# -gt 0 ]; do [ "\$1" = --target-dir ] && folder=\$2; shift; done
+[ -e "$work/target-is-set" ] && folder=\$folder/some-target
+mkdir -p "\$folder/release"
+for suffix in "" .exe; do
+    cp "$work/built" "\$folder/release/session-recall\$suffix"
+done
+END
+program built "$version" >"$work/built"
+chmod +x "$work/built"
+chmod +x "$work/tools/curl" "$work/cargo"
+cp "$work/cargo" "$work/tools/cargo"
+
+# on <system> <processor>: what `uname` answers, and nothing prepared yet
+on() {
+    rm -rf "$work/cache" "$work/urls" "$work/warmed" "$work/built-in"
+    printf '#!/bin/sh\n[ "$1" = -s ] && echo "%s" || echo "%s"\n' "$1" "$2" >"$work/tools/uname"
+    chmod +x "$work/tools/uname"
+}
+start() {
+    $exec env -i HOME="$work/home" XDG_CACHE_HOME="$work/cache" ${FROM_SOURCE:+SESSION_RECALL_FROM_SOURCE=1} \
+        PATH="${ONLY:-$work/tools:$work/system}" "$plugin/bin/session-recall" "$@"
+}
+exec=
+run() {
+    output=$(start "$@" 2>&1)
+    code=$?
+}
+# Waits up to 20 seconds for something to be true.
+until_true() {
+    tries=0
+    while ! eval "$1" && [ $tries -lt 20 ]; do
+        sleep 1
+        tries=$((tries + 1))
+    done
+}
+downloads() {
+    if [ -e "$work/urls" ]; then grep -c . "$work/urls"; else echo 0; fi
+}
+
+checks=0
+failed=0
+check() {
+    checks=$((checks + 1))
+    if ! eval "$2"; then
+        failed=$((failed + 1))
+        echo "FAILED: $1 [exit $code] $output"
+    fi
+}
+says() { case $output in *"$1"*) return 0 ;; *) return 1 ;; esac; }
+
+publish
+for case in "Linux x86_64 x86_64-unknown-linux-gnu" "Linux aarch64 aarch64-unknown-linux-gnu" \
+    "Darwin arm64 aarch64-apple-darwin" "Darwin x86_64 x86_64-apple-darwin" \
+    "MINGW64_NT-10.0-22631 x86_64 x86_64-pc-windows-gnu.exe"; do
+    system=${case%% *}
+    target=${case##* }
+    processor=${case#* }
+    processor=${processor%% *}
+    on "$system" "$processor"
+    run hello "a b"
+    check "$system $processor gets its program and all arguments" 'says "$target: hello a b"'
+    check "$system $processor downloads from the release" \
+        'grep -q "/releases/download/v$version/session-recall-$target\$" "$work/urls"'
+done
+check "on Windows the program keeps its ending" '[ -x "$cache/session-recall.exe" ]'
+
+on Linux x86_64
+run first
+rm "$work/urls"
+run second
+check "later runs download nothing" 'says "gnu: second" && [ ! -e "$work/urls" ]'
+ONLY="$work/none" run third
+check "later runs start no other program" 'says "gnu: third"'
+
+on FreeBSD amd64
+run hello
+check "an unknown system builds" 'says "built: hello"'
+on Linux x86_64
+FROM_SOURCE=1 run hello
+check "it can be told to build" 'says "built: hello" && [ ! -e "$work/urls" ]'
+check "it builds in its own folder, not in the project" \
+    '[ "$(cat "$work/built-in")" = "$(cd "$plugin" && pwd -P)" ]'
+touch "$work/target-is-set"
+on Linux x86_64
+FROM_SOURCE=1 run hello
+check "a target set for all projects does not matter" 'says "built: hello"'
+rm "$work/target-is-set"
+
+touch "$work/offline"
+on Linux x86_64
+run hello
+check "without a network it says so and builds" 'says "the download failed" && says "built: hello"'
+rm "$work/tools/cargo"
+on Linux x86_64
+run hello
+check "without a network and Rust it explains" '[ $code = 1 ] && says "needs Rust"'
+check "nothing is left behind" '[ ! -e "$cache/preparing" ] && [ ! -e "$cache/session-recall" ]'
+
+# What does not work must not be tried again with every message.
+on Linux x86_64
+run hook
+check "the hook never fails" '[ $code = 0 ] && [ -z "$output" ]'
+until_true '[ -e "$cache/failed" ]'
+run hook
+check "the user is told that it does not work" '[ $code = 0 ] && says "{\"systemMessage\":\"session-recall could"'
+for message in 1 2 3; do run hook; done
+sleep 1
+check "but only once, and it is not tried again" '[ -z "$output" ] && [ "$(downloads)" = 1 ]'
+run hello
+check "a command still tries, and explains" '[ $code = 1 ] && says "needs Rust" && [ "$(downloads)" = 2 ]'
+touch -t 202001010000 "$cache/told"
+run hook
+until_true '[ "$(downloads)" = 3 ]'
+check "the next day it is tried again" '[ "$(downloads)" = 3 ]'
+until_true '[ ! -e "$cache/preparing" ]'
+run hook
+check "without telling the user a second time" '[ -z "$output" ]'
+cp "$work/cargo" "$work/tools/cargo"
+rm "$work/offline"
+
+echo "echo changed" >>"$work/server/session-recall-x86_64-unknown-linux-gnu"
+on Linux x86_64
+run hello
+check "a changed file is not used" 'says "does not match its checksum" && says "built: hello"'
+program other 9.9.9 >"$work/server/session-recall-x86_64-unknown-linux-gnu"
+sums
+on Linux x86_64
+run hello
+check "another version is not used" 'says "does not run on this computer" && says "built: hello"'
+echo "not a program" >"$work/server/session-recall-aarch64-apple-darwin"
+sums
+on Darwin arm64
+run hello
+check "a file that does not run is not used" 'says "built: hello"'
+rm "$plugin/checksums.txt"
+on Linux aarch64
+run hello
+check "without checksums nothing is downloaded" 'says "built: hello" && [ ! -e "$work/urls" ]'
+publish
+
+# The hook must not keep a message waiting for a download, and messages can
+# follow each other quickly.
+touch "$work/slow"
+on Linux x86_64
+for message in 1 2 3 4 5; do run hook; done
+check "the hook does not wait for the program" '[ $code = 0 ] && [ -z "$output" ] && [ ! -e "$cache/session-recall" ]'
+run hello
+check "a command waits for what is under way" 'says "waiting for it" && says "gnu: hello"'
+check "five messages and a command download once" '[ "$(downloads)" = 1 ]'
+until_true '[ -e "$work/warmed" ]'
+check "the index is made as well" '[ -e "$work/warmed" ]'
+run hook
+check "the next message gets an answer" 'says "gnu: hook"'
+
+on Linux x86_64
+# In place of the shell that starts it, so that it is the one that gets the signal.
+exec=exec
+start hello >/dev/null 2>&1 &
+exec=
+sleep 1
+kill -TERM $!
+wait $! 2>/dev/null
+check "an interrupted preparation cleans up" '[ -d "$cache" ] && [ ! -e "$cache/preparing" ]'
+rm "$work/slow"
+
+on Linux x86_64
+mkdir -p "$cache/preparing/build"
+run hook
+sleep 1
+check "a preparation under way is left alone" '[ -d "$cache/preparing/build" ] && [ "$(downloads)" = 0 ]'
+touch -t 202001010000 "$cache/preparing"
+run hello
+check "one that was killed long ago is not" 'says "gnu: hello"'
+check "and what it left is gone" '[ ! -e "$cache/preparing" ]'
+
+on Linux x86_64
+echo "a file, where the folder should be" >"$work/cache"
+run hello
+check "where nothing can be written it stops" '[ $code = 1 ] && [ "$(downloads)" = 0 ]'
+run hook
+check "and the hook still does not fail" '[ $code = 0 ]'
+
+echo "$checks checks, $failed failed"
+[ "$failed" = 0 ]

@@ -26,6 +26,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - name: Every path through the launcher
+        if: runner.os != 'Windows'
+        run: sh tests/launcher.sh
       - name: The benchmark still works
         run: cargo bench --locked -- --size 20
       - name: The launcher builds and runs the program
