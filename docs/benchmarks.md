@@ -20,11 +20,11 @@ The real Claude (Sonnet) was then asked twelve of the 84, those with an answer t
 
 | 12 questions | Claude Code alone | With session-recall 0.4.0 |
 |---|---:|---:|
-| Right answers | 1 | **10** |
-| Time in total | 205 s | **166 s** |
-| Steps, mean | 1.8 | 0.9 |
+| Right answers | 1 | **11** |
+| Time in total | 205 s | **158 s** |
+| Steps, mean | 1.8 | 0.5 |
 
-Alone, Claude mostly said that it does not know, and once it found the wrong thing. With the plugin it went wrong twice, both times by answering from another conversation about the same subject.
+Alone, Claude mostly said that it does not know, and once it found the wrong thing. With the plugin it went wrong once, with the figures of an earlier count of the same things.
 
 A question made of words from the message it is about finds it more often as well. Four words each, from messages picked at random, with a question around them. The numbers say how often the right message was the first one, and how often it was shown at all:
 

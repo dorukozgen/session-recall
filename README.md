@@ -164,7 +164,7 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 | List the sessions | 0.04 s | 0.05 s |
 | Show how the largest session ended | 0.03 s | 0.07 s |
 
-This was measured with version 0.3.0. Version 0.4.0 finds what a question means more often: the right exchange was shown for 94 of 100 questions (before: 70), and for 85 of 100 it was in front of Claude before it started (before: 37). Of twelve such questions Claude answered ten correctly with the plugin, and one without it.
+This was measured with version 0.3.0. Version 0.4.0 finds what a question means more often: the right exchange was shown for 94 of 100 questions (before: 70), and for 85 of 100 it was in front of Claude before it started (before: 37). Of twelve such questions Claude answered eleven correctly with the plugin, and one without it.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
