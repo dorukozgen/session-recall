@@ -158,13 +158,13 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 
 | | Claude Code alone | With session-recall |
 |---|---:|---:|
-| Answer five questions about earlier work, three times each | 375 s, 9 of 15 right | **114 s, 15 of 15 right** |
-| Answer them once in the desktop app, with its session tools | 82 s | **46 s** |
-| Search every session, tool output included | 3.2 s | **0.1 s** |
-| List the sessions | 0.04 s | 0.05 s |
-| Show how the largest session ended | 0.03 s | 0.07 s |
+| Twelve questions, asked the way people ask weeks later | 1 right, 205 s | **11 right, 158 s** |
+| Five more in the desktop app, with its session tools | 2 right, 1802 s | **5 right, 230 s** |
+| Search every session, tool output included | 6.7 s | **0.4 s** |
+| List the sessions | 42 ms | 45 ms |
+| Show how the largest session ended | 39 ms | 37 ms |
 
-This was measured with version 0.3.0. Version 0.4.0 finds what a question means more often: the right exchange was shown for 94 of 100 questions (before: 70), and for 85 of 100 it was in front of Claude before it started (before: 37). Of twelve such questions Claude answered eleven correctly with the plugin, and one without it.
+Of 84 such questions, the right place was shown for 94%, and for 85% it was in front of Claude before it started.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 

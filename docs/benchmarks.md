@@ -60,11 +60,31 @@ With 0.3.0 what fits is in front of Claude before it starts. The time that is le
 
 ## Next to Claude Code itself
 
-Claude Code can look into past sessions without this plugin. In a terminal it reads the transcripts with ordinary commands. In the desktop app (19.39161.7) it has tools to search, list and read sessions. Both were compared with session-recall 0.3.0, as released, on the same real history of 142 sessions and 3 GB, with the five questions from above.
+Claude Code can look into past sessions without this plugin. In a terminal it reads the transcripts with ordinary commands. In the desktop app (19.39161.7) it has tools to search, list and read sessions. Both were compared with session-recall, as released, on the same real history of 142 sessions and 3 GB.
+
+### In the desktop app, with its session tools
+
+Five of the 84 questions from above, picked without looking at them. In a new session of the app one subagent (Claude Sonnet) at a time got one question and one of the two ways to answer it. Nothing is added to what a subagent is asked, so Claude had to open the skill first, which brings the result along.
+
+| What was asked for | The app's tools | session-recall 0.4.0 |
+|---|---:|---:|
+| A warning before a video was shared | 137 s | **31 s** |
+| What came of a slogan | 410 s, not found | **66 s** |
+| What a document was about | 922 s, not found | **36 s** |
+| How far something had got when the network failed | 220 s | **51 s** |
+| What a short report said | 113 s, not found | **46 s** |
+| Right answers | 2 of 5 | **5 of 5** |
+| All five | 1802 s | **230 s** |
+| Calls for a question, mean | 47 | 9 |
+| Read by Claude | 647 KB | 170 KB |
+
+The app's search needs every word, so Claude has to guess the words that were used back then, and it says which session has them but not where. The third question was stopped after 117 calls. From then on both ways were limited to 25.
+
+A first round with other questions was thrown away. The app's tools also search the session in which a test is prepared, and found the right answers there.
 
 ### In real sessions, with and without the plugin
 
-Claude (Sonnet) in auto mode, each question three times in a session of its own, by turns with the plugin and without. Median times.
+[Above](#finding-what-is-meant) are twelve questions that were asked with and without version 0.4.0. These are the five that name what they are about, with version 0.3.0. Claude (Sonnet) in auto mode, each question three times in a session of its own, by turns with the plugin and without. Median times.
 
 | Question | Claude Code alone | Right | With session-recall | Right |
 |---|---:|---:|---:|---:|
@@ -81,11 +101,9 @@ Where Claude Code alone was wrong, it said that it has no record and did not loo
 
 The questions were asked in an empty folder, not in the project they are about. In that project, Claude Code alone would probably have looked in the right place first.
 
-### In the desktop app, with its session tools
+The same questions in the desktop app, one subagent for each question and each set of tools, once:
 
-One subagent (Claude Sonnet) for each question and each set of tools, once. Hooks do not run for subagents, so this is session-recall without its automatic part: Claude read the skill and ran the command.
-
-| Question | The app's tools | session-recall |
+| Question | The app's tools | session-recall 0.3.0 |
 |---|---:|---:|
 | Which files did we change last in a session? | 16.7 s, 8 of 9 files | **9.4 s**, all 9 |
 | Which domain did you suggest? | 17.3 s | **8.1 s** |
@@ -100,7 +118,19 @@ All answers were right, apart from the file that is missing in the first one. Th
 
 ### Operation by operation
 
-A subagent called both by turns, one call at a time, for three rounds. The times are from its log and run from the call to the result, so they are what Claude waits for. Medians, with the fastest and the slowest.
+Both were called by turns, one call at a time, for three rounds. The times are from the log and run from the call to the result, so they are what Claude waits for. Medians, with the fastest and the slowest.
+
+| In a new session of the app, with 0.4.0 | The app's tools | session-recall |
+|---|---:|---:|
+| Search for two words, three such searches | 6.72 s (1.54-8.68) | **0.36 s** (0.08-0.40) |
+| List 5 sessions | 42 ms (41-43) | 45 ms (39-52) |
+| Show how a session ended, 51 MB | 115 ms (26-224) | 39 ms (39-82) |
+| the same, 1.5 GB | 39 ms (29-46) | 37 ms (36-41) |
+| A command that does nothing | | 32 ms (32-39) |
+
+Lists and the ends of sessions were the one thing where the app was faster than 0.3.0. Now nearly all of the time is what running any command costs Claude.
+
+More kinds of searches, with 0.3.0:
 
 | | The app's tools | session-recall | Sessions found |
 |---|---:|---:|---:|
@@ -111,15 +141,10 @@ A subagent called both by turns, one call at a time, for three rounds. The times
 | an error message | 1.90 s (1.87-2.78) | **0.10 s** (0.10-0.13) | 14 and 29 |
 | a word that is nowhere | 3.59 s (3.52-4.58) | **0.09 s** (0.09-0.10) | none |
 | All 24 searches | 3.24 s (0.65-9.02) | **0.10 s** (0.09-1.83) | |
-| List 5 sessions | 0.04 s (0.04-0.04) | 0.05 s (0.04-0.06) | |
 | List 50 sessions | 0.09 s (0.07-0.10), 21 KB | 0.06 s (0.05-0.07), 6 KB | |
-| Show how a session ended, 51 MB | 0.03 s (0.02-0.05) | 0.07 s (0.06-0.07) | |
-| the same, 68 MB | 0.11 s (0.03-1.09) | 0.06 s (0.05-0.08) | |
-| the same, 1.5 GB | 0.03 s (0.03-0.04) | 0.07 s (0.06-0.09) | |
 | Show what was said earlier | 0.03 s (0.03-0.05) | 0.04 s (0.04-0.05) | |
-| A command that does nothing | | 0.04 s (0.03-0.06) | |
 
-Tool output was searched in both. The last row is what running any command costs Claude, and most of what session-recall takes for lists and for the end of a session. There the app is as fast or a little faster.
+Tool output was searched in both.
 
 Not every session that the app does not find is a miss: its tools only know the sessions of the app, show 20 at most and say that a slow search can leave some out. They have no option to search one project, to find a session by its name or to show which files were changed, and a search does not say where in a session the match is.
 
@@ -187,7 +212,7 @@ These times are with the files in the system's cache. With none of them there, a
 - It was measured by the author of session-recall, on one computer and with one person's history.
 - The questions for finding something were written by Claude, who had the exchange in front of it. People remember less, and mix things up.
 - Only Turkish and English were tried on real sessions. For German, French, Spanish, Portuguese and Italian there are only small tests.
-- Claude answered only seventeen questions in full, twelve of them once, and nearly all clearly point to earlier work. When a message does not, Claude has to open the skill first, which takes it 2 to 3 seconds more.
+- Claude answered only 22 questions in full, most of them once, and nearly all clearly point to earlier work. When a message does not, Claude has to open the skill first, which takes it 2 to 3 seconds more.
 - The time of an answer depends on how busy Anthropic's servers are. The runs with and without the plugin took turns, so that this affects both, but three runs of a question are few.
 - Claude Code's tools do things this program cannot, such as showing which sessions are running and sending them a message.
 - ARM, macOS and Windows have not been measured.
