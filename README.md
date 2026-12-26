@@ -8,7 +8,7 @@ A [Claude Code](https://code.claude.com) plugin that gives every new session the
 
 Claude Code already stores every session on your disk, but a new session knows nothing of them. This plugin does three things about that:
 
-- **When your message points to earlier work, the answer is already there.** "What did we decide", "last time", "do you remember", "geçen konuşmuştuk": the plugin looks up what fits and puts it in front of Claude before it starts. That takes about 0.03 seconds, and Claude does not have to run anything.
+- **When your message clearly points to earlier work, the answer is already there.** "What did we decide", "last time", "do you remember", "geçen konuşmuştuk": the plugin looks up what fits and puts it in front of Claude before it starts. That takes about 0.03 seconds, and Claude does not have to run anything.
 - **When you ask for your sessions, the list is already there as well.** "Which sessions did I have open?", "reopen the chats that were active in the last 5 hours", "hangi oturumlar yarıda kaldı": Claude starts with the latest ones in front of it, and sees which of them were cut off before it was done.
 - **In all other cases Claude can look for itself**, with a skill and a small, fast program that searches your sessions, lists them and shows which files were changed and why.
 
@@ -32,7 +32,7 @@ Then start a new session. That makes the plugin download a ready-made program of
 |---|---|---|
 | Linux, Intel/AMD | yes | yes |
 | Linux, ARM | yes | not yet |
-| macOS, Apple Silicon and Intel | yes | not yet |
+| macOS 11 or later, Apple Silicon and Intel | yes | not yet |
 | Windows, only with [Git for Windows](https://git-scm.com/downloads/win) | yes | not yet |
 
 If the program does not run on your computer, or there is none for it (Alpine Linux, for example), it is built from source instead. That needs [Rust](https://rustup.rs) 1.88 or later, and takes a minute or two. If that does not work either, the plugin says so once and stays out of the way. Please [open an issue](https://github.com/dorukozgen/session-recall/issues) when that happens on a system in the table.
@@ -174,14 +174,13 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 
 | | Claude Code alone | With session-recall |
 |---|---:|---:|
-| Twelve questions about earlier work | 1 right, 205 s | **11 right, 158 s** |
+| 24 questions about earlier work | 1 right, 324 s | **20 right, 263 s** |
 | Five more in the desktop app, with its session tools | 2 right, 1802 s | **5 right, 230 s** |
 | Three about which sessions there are, three times each | 2 of 9 right, 88 s | **9 of 9 right, 56 s** |
-| Search every session, tool output included | 6.7 s | **0.4 s** |
+| Search every session, tool output included | 7.4 s | **0.2 s** |
 | List the sessions with a command | 39 ms | 39 ms |
-| Show how the largest session ended | 39 ms | 37 ms |
 
-Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The twelve were chosen because their answers can be checked. Of all 84, the right place was shown for 94%, and for 85% it was in front of Claude before it started.
+Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The 24 were picked from those with an answer that can be checked. Of all 168, the right place was found for 89%. For 62% it was in front of Claude before it started, and otherwise Claude had to look for itself. That depends on how you ask: "what did we decide about X" is noticed nearly always, "which limit was that" is not.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
