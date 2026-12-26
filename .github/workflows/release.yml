@@ -1,0 +1,33 @@
+# Runs the ready-made programs of a release on the systems they are made for.
+name: Release check
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: The launcher downloads the program and it runs
+        run: |
+          bin/session-recall --version 2>&1 | tee output.txt
+          ! grep "building" output.txt
+      - name: It finds a message
+        run: |
+          mkdir -p home/projects/-work
+          echo '{"type":"user","uuid":"a1000000","timestamp":"2026-12-01T10:00:00.000Z","cwd":"/work","message":{"content":"Dönüşüm planı"}}' > home/projects/-work/aaaaaaaa.jsonl
+          CLAUDE_CONFIG_DIR="$PWD/home" bin/session-recall search donusum plani | tee output.txt
+          grep "1 match in 1 session" output.txt
