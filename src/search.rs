@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use jiff::Timestamp;
 
 use crate::cli::{SearchArgs, Side};
-use crate::query::{Closeness, Query};
+use crate::query::{Closeness, Query, fold};
 use crate::redact::clean;
 use crate::scan::{Session, Store, encode_project, scan};
 use crate::text::{excerpt, home_relative, local_time};
@@ -74,17 +74,20 @@ fn select<'a>(store: &'a Store, args: &SearchArgs) -> Result<Vec<&'a Session>> {
         Some(".") => Some(encode_project(&std::env::current_dir()?.to_string_lossy())),
         _ => None,
     };
-    let project = args
-        .project
-        .as_deref()
-        .map(|project| encode_project(project).to_lowercase());
+    // A folder may be spelled with or without the accents the user types.
+    let project = args.project.as_deref().map(|project| {
+        [project.to_lowercase(), fold(project)].map(|project| encode_project(&project))
+    });
     Ok(store
         .sessions
         .iter()
         .filter(|session| args.include_current || current.as_deref() != Some(&session.id))
         .filter(|session| match (&here, &project) {
             (Some(here), _) => session.project == *here,
-            (None, Some(project)) => session.project.to_lowercase().contains(project.as_str()),
+            (None, Some(project)) => {
+                let folder = session.project.to_lowercase();
+                project.iter().any(|project| folder.contains(project))
+            }
             (None, None) => true,
         })
         // A file last written before the period cannot hold a message from it.

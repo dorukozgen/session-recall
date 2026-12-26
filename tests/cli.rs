@@ -186,6 +186,46 @@ fn search_filters_narrow_the_result() {
 }
 
 #[test]
+fn the_project_filter_works_with_and_without_accents() {
+    let home = Home::new();
+    for (folder, session) in [
+        ("-work-dukkan", "eeeeeeee-1"),
+        ("-work-d-kkan", "eeeeeeee-2"),
+    ] {
+        let id = format!("e{}000000", &session[9..]);
+        home.write(
+            folder,
+            session,
+            &[message(
+                "user",
+                &id,
+                "2026-12-01T10:00:00.000Z",
+                "/work/d",
+                "vitrin",
+            )],
+        );
+    }
+    assert!(
+        home.run(&["search", "vitrin", "--project", "Dükkan"])
+            .starts_with("2 matches")
+    );
+    assert!(
+        home.run(&["search", "vitrin", "--project", "dukkan"])
+            .starts_with("1 match ")
+    );
+}
+
+#[test]
+fn the_plugin_and_the_program_have_the_same_version() {
+    let manifest = include_str!("../.claude-plugin/plugin.json");
+    let version = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+    assert!(
+        manifest.contains(&version),
+        "plugin.json should have {version}"
+    );
+}
+
+#[test]
 fn search_leaves_out_the_running_session_unless_asked() {
     let home = Home::new();
     let run = |args: &[&str]| {
