@@ -30,8 +30,8 @@ done
 # From here on nothing is ready yet.
 root=$(CDPATH='' cd -- "$root" && pwd -P)
 releases="https://github.com/dorukozgen/session-recall/releases/download"
-work="$cache/work"
-# Is there for as long as somebody prepares the program.
+work="$cache/work.$$"
+# Is there for as long as somebody prepares the program, and says who.
 lock="$cache/preparing"
 
 # Which program fits this computer, by the names in checksums.txt.
@@ -126,11 +126,12 @@ is_old() {
     [ -n "$(find "$1" -prune -mmin +60 2>/dev/null || find "$1" -prune -mtime +0 2>/dev/null)" ]
 }
 
-# Makes a file, or fails when it is there. The shell does this in one step, so of
-# several processes only one can. With mkdir that is not so everywhere: the one of
-# uutils, which comes with Ubuntu, can tell two of them that they made the folder.
+# Makes a file that says who made it, or fails when it is there. The shell does
+# this in one step, so of several processes only one can. With mkdir that is not so
+# everywhere: the one of uutils, which comes with Ubuntu, can tell two of them that
+# they made the folder.
 take() {
-    (set -C && : >"$1") 2>/dev/null
+    (set -C && echo $$ >"$1") 2>/dev/null
 }
 
 # Takes away what an interrupted preparation left behind. Only one process does
@@ -139,30 +140,49 @@ clear_old() {
     is_old "$lock" || return 0
     ! is_old "$cache/clearing" || rm -f "$cache/clearing"
     take "$cache/clearing" || return 0
-    ! is_old "$lock" || rm -f "$lock"
+    ! is_old "$lock" || rm -rf "$lock" "$cache"/work.*
     rm -f "$cache/clearing"
+}
+
+# Whether this is still the process that prepares the program. When a computer
+# was asleep for an hour, another one can have taken over.
+is_mine() {
+    owner=
+    read -r owner 2>/dev/null <"$lock" || :
+    [ "$owner" = $$ ]
+}
+clean_up() {
+    rm -rf "$work"
+    ! is_mine || rm -f "$lock"
 }
 
 # Gets the program ready. Only one process does that at a time. Returns 2 when
 # another one is at it.
 prepare() {
-    if ! mkdir -p "$cache"; then
+    if ! mkdir -p "$cache" || [ ! -w "$cache" ]; then
+        say "nothing can be written to $cache"
         return 1
     fi
     [ ! -e "$lock" ] || clear_old
     take "$lock" || return 2
-    trap 'rm -rf "$work" "$lock"' EXIT
+    trap clean_up EXIT
     trap 'exit 1' HUP INT TERM
-    rm -rf "$work"
-    mkdir "$work"
-    new="$work/session-recall$exe"
-    if { download "$new" || build "$new"; } && mv -f "$new" "$program"; then
-        rm -f "$cache/failed" "$cache/told"
-        ready=0
-    else
-        ready=1
+    # Somebody else can have been quicker.
+    if [ ! -x "$program" ]; then
+        mkdir "$work"
+        new="$work/session-recall$exe"
+        if { download "$new" || { is_mine && build "$new"; }; } && mv -f "$new" "$program"; then
+            rm -f "$cache/failed" "$cache/told"
+        fi
     fi
-    rm -rf "$work" "$lock"
+    if [ -x "$program" ]; then
+        ready=0
+    elif is_mine; then
+        ready=1
+    else
+        ready=2
+    fi
+    clean_up
     trap - EXIT HUP INT TERM
     return $ready
 }
@@ -215,6 +235,6 @@ case $code in
     0) exec "$program" "$@" ;;
     2) say "it is still not ready, try again in a minute" ;;
     # The user knows now, so the hook does not have to say it again.
-    *) [ ! -d "$cache" ] || { rm -f "$cache/failed" && touch "$cache/told"; } ;;
+    *) [ ! -w "$cache" ] || { rm -f "$cache/failed" && touch "$cache/told"; } ;;
 esac
 exit 1
