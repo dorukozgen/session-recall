@@ -22,7 +22,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use jiff::Timestamp;
 
@@ -39,6 +39,11 @@ const NEEDLE: &str = "copper lantern";
 /// The sessions whose conversation holds the needle, and those whose tool output does.
 const SAID_IN: [usize; 3] = [0, 10, 60];
 const PRINTED_IN: [usize; 5] = [0, 1, 5, 20, 80];
+
+const ASKS_FOR_SESSIONS: (&str, &str) = (
+    "hook, a message that asks for sessions",
+    "Which sessions did I have open yesterday?",
+);
 
 fn main() {
     // Cargo adds `--bench` itself.
@@ -127,6 +132,11 @@ fn bench_made_up(megabytes: usize) {
         "Where did we put the copper lantern?",
         NEEDLE,
     );
+    bench.time_hook(
+        ASKS_FOR_SESSIONS.0,
+        ASKS_FOR_SESSIONS.1,
+        "20 of 100 sessions",
+    );
     bench.time_hook("hook, any other message", "Fix the failing test.", "");
 }
 
@@ -153,6 +163,7 @@ fn bench_mine(words: &[&str]) {
     bench.time("files, every session", &["files"], "");
     let question = format!("Do you remember {}?", words.join(" "));
     bench.time_hook("hook, a message that points back", &question, "");
+    bench.time_hook(ASKS_FOR_SESSIONS.0, ASKS_FOR_SESSIONS.1, "active last");
     bench.time_hook("hook, any other message", "Fix the failing test.", "");
 }
 
@@ -358,10 +369,14 @@ fn write_session(path: &Path, session: usize, size: usize) {
             lines.other(&mut out, &mut random);
         }
         lines.answer(&mut out, &mut random);
+        lines.name(&mut out);
         file.write_all(out.as_bytes()).unwrap();
         written += out.len();
     }
-    file.flush().unwrap();
+    // As if it had been written when it happened, because `list` goes by that.
+    let end = Duration::from_secs(u64::try_from(lines.second).unwrap());
+    let file = file.into_inner().unwrap();
+    file.set_modified(SystemTime::UNIX_EPOCH + end).unwrap();
 }
 
 /// Writes the lines of one session, each a second after the one before.
@@ -389,13 +404,19 @@ impl Lines {
         );
     }
 
-    fn request(&mut self, out: &mut String, random: &mut Random, has_needle: bool) {
+    /// Claude Code writes the name of a session before and after each answer.
+    fn name(&self, out: &mut String) {
         let session = self.session;
         let _ = writeln!(
             out,
             r#"{{"type":"custom-title","customTitle":"session number {session}","sessionId":"{}"}}"#,
             session_id(session)
         );
+    }
+
+    fn request(&mut self, out: &mut String, random: &mut Random, has_needle: bool) {
+        let session = self.session;
+        self.name(out);
         self.begin(out, "user", has_needle.then(|| needle_id(session)));
         out.push_str(r#"{"type":"text","text":""#);
         let length = 40 + random.below(400);

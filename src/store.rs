@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
@@ -55,17 +56,15 @@ impl Store {
     pub(crate) fn open(projects: &Path) -> Result<Self> {
         let folders = fs::read_dir(projects)
             .with_context(|| format!("cannot read sessions in {}", projects.display()))?;
+        let folders = folders.collect::<Result<Vec<_>, _>>()?;
+        // One half in another thread. More threads would not gain anything.
+        let (some, others) = folders.split_at(folders.len() / 2);
         let mut sessions = Vec::new();
-        for folder in folders {
-            let folder = folder?;
-            // Anything unreadable or already gone is not a session we can search.
-            let Ok(files) = fs::read_dir(folder.path()) else {
-                continue;
-            };
-            let project = folder.file_name().to_string_lossy().into_owned();
-            let files = files.flatten();
-            sessions.extend(files.filter_map(|file| Session::from_file(&file, &project)));
-        }
+        thread::scope(|scope| {
+            let some = scope.spawn(|| sessions_in(some));
+            sessions = sessions_in(others);
+            sessions.extend(some.join().expect("listing files does not panic"));
+        });
         Ok(Self {
             projects: projects.to_owned(),
             sessions,
@@ -125,10 +124,29 @@ impl Store {
     }
 }
 
+/// Lists the sessions in the folders of some projects.
+fn sessions_in(folders: &[fs::DirEntry]) -> Vec<Session> {
+    let mut sessions = Vec::new();
+    for folder in folders {
+        // Anything unreadable or already gone is not a session we can search.
+        let Ok(files) = fs::read_dir(folder.path()) else {
+            continue;
+        };
+        let project = folder.file_name().to_string_lossy().into_owned();
+        let files = files.flatten();
+        sessions.extend(files.filter_map(|file| Session::from_file(&file, &project)));
+    }
+    sessions
+}
+
 impl Session {
     /// Where the session ran, given the folder one of its lines names.
     pub(crate) fn label(&self, cwd: Option<&str>) -> String {
-        clean(&cwd.map_or_else(|| self.project.clone(), home_relative))
+        let folder = clean(&cwd.map_or_else(|| self.project.clone(), home_relative));
+        // A name can have line breaks in it, and what comes after one would look
+        // like something else than a name.
+        let one_line = |c: char| if c.is_whitespace() { ' ' } else { c };
+        folder.chars().map(one_line).collect()
     }
 
     /// The transcripts of the subagents this session started.

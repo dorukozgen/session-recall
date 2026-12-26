@@ -4,7 +4,8 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 use std::thread;
 
-use regex::{Captures, Regex};
+use memchr::memmem;
+use regex::{Captures, Regex, Replacer};
 
 const MASK: &str = "[redacted]";
 
@@ -26,10 +27,6 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Text that could be a credential, decided by [`is_credential`].
-static CANDIDATE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?:sk|pk|rk)[-_][A-Za-z0-9_-]{16,}|[A-Za-z0-9_-]{26,}"));
-
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r#"(?xi)
@@ -49,30 +46,130 @@ fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("built-in pattern is valid")
 }
 
-/// Begins to compile the patterns, which takes longer than using them.
+/// Begins to get the patterns ready, which takes longer than using them. A
+/// command that shows little text does better without this: it needs none of
+/// them most of the time.
 pub(crate) fn prepare() {
-    for pattern in [&TOKEN, &ASSIGNMENT, &URL_PASSWORD, &ESCAPE, &CANDIDATE] {
+    for pattern in [&TOKEN, &ASSIGNMENT, &URL_PASSWORD, &ESCAPE] {
         thread::spawn(|| LazyLock::force(pattern));
     }
 }
 
 /// Makes transcript text safe to print.
 pub(crate) fn clean(text: &str) -> String {
-    let text = ESCAPE.replace_all(text, "");
-    let text = TOKEN.replace_all(&text, MASK);
-    let text = CANDIDATE.replace_all(&text, |found: &Captures<'_>| {
-        let word = &found[0];
-        if is_credential(word) {
-            MASK.to_owned()
-        } else {
-            word.to_owned()
-        }
-    });
-    let text = URL_PASSWORD.replace_all(&text, format!("${{head}}{MASK}@"));
-    let text: Cow<'_, str> = ASSIGNMENT.replace_all(&text, mask_assignment);
+    let has = |text: &str, some: &[&str]| {
+        let mut some = some.iter();
+        some.any(|word| memmem::find(text.as_bytes(), word.as_bytes()).is_some())
+    };
+    // Each pattern only where something for it can be. Most texts have none of
+    // it, and then no pattern has to be made ready at all.
+    let text = Cow::Borrowed(text);
+    let is_possible = text.contains('\x1b');
+    let text = replace(text, is_possible, &ESCAPE, "");
+    let is_possible = has(&text, &TOKEN_STARTS);
+    let text = replace(text, is_possible, &TOKEN, MASK);
+    let text = mask_keys(text);
+    let is_possible = has(&text, &["://"]) && text.contains('@');
+    let masked = format!("${{head}}{MASK}@");
+    let text = replace(text, is_possible, &URL_PASSWORD, masked.as_str());
+    // Two letters from other alphabets are taken for "s" and "k" when case is ignored.
+    let is_possible =
+        has(&text.to_ascii_lowercase(), &ASSIGNED) || text.contains(['\u{17f}', '\u{212a}']);
+    let text = replace(text, is_possible, &ASSIGNMENT, mask_assignment);
     text.chars()
         .filter(|&c| !(c.is_control() || is_bidi_control(c)) || matches!(c, '\n' | '\t'))
         .collect()
+}
+
+/// What anything that [`TOKEN`] matches has in it.
+const TOKEN_STARTS: [&str; 15] = [
+    "-----BEGIN",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "xox",
+    "xapp-",
+    "AKIA",
+    "ASIA",
+    "AIza",
+    "npm_",
+    "eyJ",
+];
+
+/// What anything that [`ASSIGNMENT`] matches has in it, in small letters.
+const ASSIGNED: [&str; 12] = [
+    "passw",
+    "parola",
+    "ifre",
+    "secret",
+    "token",
+    "bearer",
+    "apikey",
+    "api_key",
+    "api-key",
+    "accesskey",
+    "access_key",
+    "access-key",
+];
+
+fn replace<'t>(
+    text: Cow<'t, str>,
+    is_possible: bool,
+    // Not the pattern itself: to pass that on it would have to be made ready.
+    pattern: &LazyLock<Regex>,
+    by: impl Replacer,
+) -> Cow<'t, str> {
+    if !is_possible {
+        return text;
+    }
+    let new = match pattern.replace_all(&text, by) {
+        Cow::Borrowed(_) => None,
+        Cow::Owned(new) => Some(new),
+    };
+    new.map_or(text, Cow::Owned)
+}
+
+/// A word is long enough for a key from this length on, or from the other when
+/// it begins like one: "sk-", and 16 more.
+const LONG_WORD: usize = 26;
+const LONG_KEY: usize = 19;
+
+/// Masks long words that are credentials, decided by [`is_credential`].
+fn mask_keys(text: Cow<'_, str>) -> Cow<'_, str> {
+    let is_part = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    let mut masked = String::new();
+    let mut done = 0;
+    let mut start = 0;
+    for word in text.as_bytes().split(|byte| !is_part(byte)) {
+        let end = start + word.len();
+        // Something can stand right before a key: "tokensk-..."
+        let begins = |at: &usize| {
+            matches!(&word[*at..], [b's' | b'p' | b'r', b'k', b'-' | b'_', ..])
+                && word.len() - at >= LONG_KEY
+        };
+        let key = if word.len() >= LONG_WORD {
+            Some(0)
+        } else {
+            (0..word.len()).find(begins)
+        };
+        if let Some(at) = key
+            && is_credential(&text[start + at..end])
+        {
+            masked.push_str(&text[done..start + at]);
+            masked.push_str(MASK);
+            done = end;
+        }
+        start = end + 1;
+    }
+    if done == 0 {
+        return text;
+    }
+    masked.push_str(&text[done..]);
+    Cow::Owned(masked)
 }
 
 /// These reorder the text around them, so what is shown is not what is there.
@@ -180,6 +277,114 @@ mod tests {
         ] {
             assert_eq!(clean(text), text);
         }
+    }
+
+    /// As [`clean`] was at first: every pattern on every text.
+    fn clean_slowly(text: &str) -> String {
+        static CANDIDATE: LazyLock<Regex> =
+            LazyLock::new(|| pattern(r"(?:sk|pk|rk)[-_][A-Za-z0-9_-]{16,}|[A-Za-z0-9_-]{26,}"));
+        let text = ESCAPE.replace_all(text, "");
+        let text = TOKEN.replace_all(&text, MASK);
+        let text = CANDIDATE.replace_all(&text, |found: &Captures<'_>| {
+            let word = &found[0];
+            let is_key = is_credential(word);
+            if is_key {
+                MASK.to_owned()
+            } else {
+                word.to_owned()
+            }
+        });
+        let text = URL_PASSWORD.replace_all(&text, format!("${{head}}{MASK}@"));
+        let text = ASSIGNMENT.replace_all(&text, mask_assignment);
+        let is_kept =
+            |c: &char| !(c.is_control() || is_bidi_control(*c)) || matches!(c, '\n' | '\t');
+        text.chars().filter(is_kept).collect()
+    }
+
+    #[test]
+    fn a_pattern_is_left_out_only_where_it_would_do_nothing() {
+        let parts = [
+            "sk-",
+            "pk_",
+            "rk-",
+            "sk",
+            "a1B2c3D4",
+            "e5F6g7H8i9",
+            "0123456789",
+            "ABCDEFGH",
+            "abcdefgh",
+            "password",
+            "PassWord",
+            "pa\u{17f}\u{17f}word",
+            "to\u{212a}en",
+            "passwd",
+            "Parola",
+            "şifre",
+            "ŞIFRE",
+            "sifre",
+            "secret",
+            "Token",
+            "api_key",
+            "API-KEY",
+            "apikey",
+            "access key",
+            "ACCESS_KEY",
+            "Bearer",
+            "=",
+            ": ",
+            " ",
+            "\"",
+            "'",
+            "\n",
+            "\t",
+            ";",
+            "://",
+            "user",
+            ":",
+            "@",
+            "/",
+            ".",
+            "-",
+            "_",
+            "ghp_",
+            "gho_",
+            "github_pat_",
+            "glpat-",
+            "xoxb-",
+            "xapp-",
+            "AKIA",
+            "ASIA",
+            "AIza",
+            "npm_",
+            "eyJ",
+            "-----BEGIN PRIVATE KEY-----",
+            "-----END PRIVATE KEY-----",
+            "\x1b[31m",
+            "\x1b",
+            "\x07",
+            "\u{202e}",
+            "ğ",
+            "登录",
+            "toolu_",
+            "msg_",
+        ];
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut random = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % limit as u64).unwrap()
+        };
+        let mut masked = 0;
+        for _ in 0..40_000 {
+            let text: String = (0..=random(9))
+                .map(|_| parts[random(parts.len())])
+                .collect();
+            let cleaned = clean(&text);
+            assert_eq!(cleaned, clean_slowly(&text), "{text:?}");
+            masked += usize::from(cleaned.contains(MASK));
+        }
+        assert!(masked > 2000, "only {masked} of them had something to hide");
     }
 
     #[test]

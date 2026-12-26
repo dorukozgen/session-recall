@@ -102,6 +102,7 @@ struct Row<'a> {
     is_meta: Option<bool>,
     is_compact_summary: Option<bool>,
     is_sidechain: Option<bool>,
+    is_api_error_message: Option<bool>,
     custom_title: Option<String>,
     ai_title: Option<String>,
     #[serde(borrow)]
@@ -116,6 +117,8 @@ struct Body<'a> {
     content: Content<'a>,
     #[serde(borrow)]
     model: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    stop_reason: Option<Cow<'a, str>>,
 }
 
 /// What a message or a tool result says: a string, or a list of blocks.
@@ -232,9 +235,70 @@ struct Queued<'a> {
     prompt: Option<Content<'a>>,
 }
 
+/// What a line with a title has in it.
+pub(crate) const TITLE: &[u8] = b"-title\"";
+
 /// Tells cheaply which lines can hold a title. They are short.
 pub(crate) fn may_hold_title(line: &[u8]) -> bool {
-    memmem::find(&line[..line.len().min(4096)], b"-title\"").is_some()
+    memmem::find(&line[..line.len().min(4096)], TITLE).is_some()
+}
+
+/// When and where something happened in a session.
+pub(crate) struct Activity {
+    pub time: String,
+    pub cwd: Option<String>,
+    /// Whether Claude had completed its answer with this. Unknown for what is
+    /// neither asked nor answered, such as `/exit`, and when it was not wanted.
+    pub is_answered: Option<bool>,
+}
+
+/// Reads when something was said or a tool was at work, but not what it was.
+/// Whether it is an answer takes the most time, so it is only found out when
+/// it is wanted.
+pub(crate) fn parse_activity(line: &[u8], wants_answered: bool) -> Option<Activity> {
+    let row: Row<'_> = sonic_rs::from_slice(line).ok()?;
+    let is_talk = matches!(row.kind.as_ref(), "user" | "assistant");
+    if !is_talk || row.is_meta == Some(true) || row.is_sidechain == Some(true) {
+        return None;
+    }
+    Some(Activity {
+        is_answered: wants_answered.then(|| is_answered(&row)).flatten(),
+        time: row.timestamp?,
+        cwd: row.cwd,
+    })
+}
+
+fn is_answered(row: &Row<'_>) -> Option<bool> {
+    let Body {
+        content,
+        model,
+        stop_reason,
+    } = body_of(row.message.as_ref()?)?;
+    let has_tool = content.tool_text().is_some();
+    if row.kind == "assistant" {
+        if model.as_deref() == Some(NO_MODEL) {
+            // An error or a limit cut it off. The rest are notes without a meaning.
+            return row
+                .is_api_error_message
+                .filter(|&is_error| is_error)
+                .map(|_| false);
+        }
+        // Older versions of Claude Code leave out why it stopped.
+        return Some(match stop_reason.as_deref() {
+            Some(reason) => reason != "tool_use" && !has_tool,
+            None => !has_tool && content.has_text(),
+        });
+    }
+    if has_tool {
+        return Some(false);
+    }
+    let text = content.into_text()?;
+    // Commands are typed as well, but most of them do not ask Claude anything.
+    let is_command = ["<command-", "<local-command-", "<bash-"]
+        .iter()
+        .any(|tag| text.trim_start().starts_with(tag));
+    let is_question = !is_command && row.is_compact_summary != Some(true);
+    is_question.then_some(false)
 }
 
 /// Reads one line of a transcript.
@@ -256,7 +320,7 @@ pub(crate) fn parse_line(line: &[u8], include: Include) -> Option<Entry> {
             (Speaker::Summary, summary.into_text()?)
         }
         "user" | "assistant" => {
-            let Body { content, model } = body_of(row.message.as_ref()?)?;
+            let Body { content, model, .. } = body_of(row.message.as_ref()?)?;
             if model.as_deref() == Some(NO_MODEL) {
                 let notice = content.into_text().filter(|_| include.tools);
                 (Speaker::Tool, notice?)

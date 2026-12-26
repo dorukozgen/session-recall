@@ -6,9 +6,10 @@ A [Claude Code](https://code.claude.com) plugin that gives every new session the
 >
 > **Claude:** You chose a 308 from `www` to the bare domain (session "Checkout bug", 20 November). The 301 from the week before was dropped because browsers turned the checkout POST into a GET.
 
-Claude Code already stores every session on your disk, but a new session knows nothing of them. This plugin does two things about that:
+Claude Code already stores every session on your disk, but a new session knows nothing of them. This plugin does three things about that:
 
 - **When your message points to earlier work, the answer is already there.** "What did we decide", "last time", "do you remember", "geçen konuşmuştuk": the plugin looks up what fits and puts it in front of Claude before it starts. That takes about 0.03 seconds, and Claude does not have to run anything.
+- **When you ask for your sessions, the list is already there as well.** "Which sessions did I have open?", "reopen the chats that were active in the last 5 hours", "hangi oturumlar yarıda kaldı": Claude starts with the latest ones in front of it, and sees which of them were cut off before it was done.
 - **In all other cases Claude can look for itself**, with a skill and a small, fast program that searches your sessions, lists them and shows which files were changed and why.
 
 It also brings back what the current session has forgotten: what was said before a long session was compacted counts as past.
@@ -52,6 +53,7 @@ These are the commands behind it. They work in your terminal as well.
 |---|---|
 | Anything, in your own words | `session-recall recall what did we decide about redirects` |
 | Which files did we change last in the shop, and why? | `session-recall files --project shop` |
+| Which sessions did I work in last, and which are unfinished? | `session-recall list` |
 | Which session was the domain setup in? | `session-recall list domain setup` |
 | How did that session end? | `session-recall read 7c1e09ab` |
 | Every message with these words | `session-recall search redirect rule` |
@@ -81,6 +83,19 @@ $ session-recall recall which redirect did we choose for www
 ```
 
 `recall` does not need every word to be there, and finds other forms of a word as well. A word counts for as much as it is rare in your history. What holds the most of them comes first, with the request it belongs to and what came of it. Up to ten such exchanges are shown, more of the best ones and less of the others.
+
+### Sessions
+
+```console
+$ session-recall list
+3 sessions (0.002 s)
+
+2026-11-20 11:19  b2c3d4e5     1 KB  ~/code/shop  "Coupons"  (unfinished)
+2026-11-20 10:03  c1e09ab7     1 KB  ~/code/shop  "Checkout bug"
+2026-11-13 18:42  7c1e09ab     1 KB  ~/code/shop  "Domain setup"
+```
+
+The session in which something happened last comes first. "unfinished" means that Claude had not completed its answer: it is still at work, or an error, a limit or a restart got in its way. `read` with the id shows how a session ended. It also shows the whole id, and `claude --resume <whole id>` goes on with that session.
 
 ### Search and read
 
@@ -143,6 +158,7 @@ Run `/plugin configure session-recall@dorukozgen` and set "Recall automatically"
 ## Good to know
 
 - Messages are recognised as pointing to earlier work in English and Turkish, and in clear cases in German, French, Spanish, Portuguese and Italian. In other languages Claude opens the skill.
+- Programs have sessions and chats as well. "The chats are not sorted" or "list the user's sessions on this page" does not bring up the list of yours. When you do want it and it does not come, "my sessions" or "Claude sessions" helps.
 - What is looked for is found in any language. For these seven the plugin also knows which words say nothing about a topic, and which endings make another form of the same word.
 - When you clearly speak of an earlier conversation and nothing fits well, Claude gets what comes closest and is told that it may not be what you mean.
 - Nothing is added when your message only might point back and little fits, when all that fits are words that are everywhere ("did we commit?"), when the message is long, or when Claude has said something about it since the current conversation began or was last compacted.
@@ -160,11 +176,12 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 |---|---:|---:|
 | Twelve questions about earlier work | 1 right, 205 s | **11 right, 158 s** |
 | Five more in the desktop app, with its session tools | 2 right, 1802 s | **5 right, 230 s** |
+| Three about which sessions there are, three times each | 2 of 9 right, 88 s | **9 of 9 right, 56 s** |
 | Search every session, tool output included | 6.7 s | **0.4 s** |
-| List the sessions | 42 ms | 45 ms |
+| List the sessions with a command | 39 ms | 39 ms |
 | Show how the largest session ended | 39 ms | 37 ms |
 
-Claude wrote these questions, from conversations picked at random, the way the same person would ask weeks later. The twelve were chosen because their answers can be checked. Of all 84, the right place was shown for 94%, and for 85% it was in front of Claude before it started.
+Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The twelve were chosen because their answers can be checked. Of all 84, the right place was shown for 94%, and for 85% it was in front of Claude before it started.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 

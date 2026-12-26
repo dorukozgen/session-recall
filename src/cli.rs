@@ -3,8 +3,9 @@
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ToSpan, ZonedDateTime};
+
+use crate::text::time_zone;
 
 /// Recall what was said and done in your past Claude Code sessions.
 #[derive(Debug, Parser)]
@@ -162,12 +163,12 @@ pub enum Side {
 }
 
 fn parse_since(value: &str) -> Result<Timestamp> {
-    since(value, &ZonedDateTime::now())
+    since(value, &Timestamp::now().to_zoned_datetime(time_zone()))
 }
 
 fn parse_until(value: &str) -> Result<Timestamp> {
     let next_day = parse_date(value)?.checked_add(1.day())?;
-    Ok(next_day.to_zoned_datetime(TimeZone::system())?.timestamp())
+    Ok(next_day.to_zoned_datetime(time_zone())?.timestamp())
 }
 
 fn since(value: &str, now: &ZonedDateTime) -> Result<Timestamp> {
