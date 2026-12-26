@@ -10,7 +10,7 @@ Claude Code already stores every session on your disk, but a new session cannot 
 
 ## Install
 
-You need [Rust](https://rustup.rs) 1.88 or later on Linux or macOS. In Claude Code:
+You need [Rust](https://rustup.rs) 1.88 or later. In Claude Code:
 
 ```
 /plugin marketplace add dorukozgen/session-recall
@@ -67,7 +67,7 @@ $ session-recall read 7c1e09ab:5d20f3aa
 - Only sessions on this computer are searched, and only as long as Claude Code keeps them (`cleanupPeriodDays`, 30 days by default).
 - Subagent transcripts are not searched.
 - The transcript format is internal to Claude Code and can change. Lines the program does not recognise are skipped.
-- Windows is not supported yet.
+- It is developed and tested on Linux. macOS should work but has not been tested yet, and Windows is not supported.
 
 ## Speed
 
