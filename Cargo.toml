@@ -1,9 +1,9 @@
 [package]
 name = "session-recall"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Search and read your past Claude Code sessions"
+description = "Recalls what was said and done in your past Claude Code sessions"
 authors = ["Doruk Özgen"]
 license = "MIT"
 repository = "https://github.com/dorukozgen/session-recall"

@@ -9,11 +9,12 @@ use anyhow::{Context, Result};
 use jiff::Timestamp;
 
 use crate::cli::{SearchArgs, Side};
+use crate::index::{Index, Kinds};
 use crate::query::{Closeness, Query};
 use crate::redact::clean;
-use crate::scan::{Session, Store, scan, warn_unreadable};
+use crate::store::{Session, Store, warn_unreadable};
 use crate::text::{count, excerpt, local_time, short, size};
-use crate::transcript::{Entry, Include, Message, Speaker, Title, parse_line};
+use crate::transcript::{Entry, Include, Message, Speaker, Title, may_hold_title, parse_line};
 
 /// Characters shown on each side of a match.
 const EXCERPT_RADIUS: usize = 160;
@@ -45,9 +46,15 @@ pub(crate) fn run(store: &Store, args: &SearchArgs) -> Result<String> {
     };
     let sessions = store.select(&args.scope)?;
 
-    let (found, unreadable) = scan(&sessions, |_, line| match parse_line(line, include)? {
-        Entry::Title { text, is_custom } => Some(Found::Title { text, is_custom }),
-        Entry::Message(message) => find(&query, args, message).map(Found::Hit),
+    let wanted = Kinds::TITLE.and(wanted_messages(args));
+    let (found, unreadable) = Index::open(store).visit(&sessions, wanted, |_, line| {
+        if !may_hold_title(line) && !query.may_match(line) {
+            return None;
+        }
+        match parse_line(line, include)? {
+            Entry::Title { text, is_custom } => Some(Found::Title { text, is_custom }),
+            Entry::Message(message) => find(&query, args, message).map(Found::Hit),
+        }
     });
     warn_unreadable(&unreadable);
 
@@ -60,6 +67,23 @@ pub(crate) fn run(store: &Store, args: &SearchArgs) -> Result<String> {
         size(bytes)
     );
     Ok(render(&groups, args, &scope))
+}
+
+fn wanted_messages(args: &SearchArgs) -> Kinds {
+    match args.from {
+        Some(Side::User) => Kinds::USER,
+        Some(Side::Claude) => Kinds::CLAUDE,
+        None => {
+            let mut wanted = Kinds::USER.and(Kinds::CLAUDE);
+            if args.tools {
+                wanted = wanted.and(Kinds::TOOL);
+            }
+            if args.summaries {
+                wanted = wanted.and(Kinds::SUMMARY);
+            }
+            wanted
+        }
+    }
 }
 
 fn find(query: &Query, args: &SearchArgs, message: Message) -> Option<Hit> {

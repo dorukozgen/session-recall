@@ -9,7 +9,7 @@
     {
       "name": "session-recall",
       "source": "./",
-      "description": "Search and read your past Claude Code sessions."
+      "description": "Remembers your past Claude Code sessions and recalls them when a message points to earlier work."
     }
   ]
 }

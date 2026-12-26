@@ -1,7 +1,7 @@
 {
   "name": "session-recall",
-  "version": "0.2.1",
-  "description": "Lets Claude search and read your past Claude Code sessions, so what you worked out in one session is there in the next.",
+  "version": "0.3.0",
+  "description": "Remembers your past Claude Code sessions: when a message points to earlier work, what was said and done then is in front of Claude at once.",
   "author": {
     "name": "Doruk Özgen",
     "url": "https://github.com/dorukozgen"
@@ -9,5 +9,19 @@
   "homepage": "https://github.com/dorukozgen/session-recall",
   "repository": "https://github.com/dorukozgen/session-recall",
   "license": "MIT",
-  "keywords": ["sessions", "history", "search", "transcripts", "memory"]
+  "keywords": [
+    "sessions",
+    "history",
+    "search",
+    "transcripts",
+    "memory"
+  ],
+  "userConfig": {
+    "automatic": {
+      "type": "boolean",
+      "title": "Recall automatically",
+      "description": "When a message points to earlier work, add what past sessions say about it before Claude starts. When off, Claude looks it up with the recall skill.",
+      "default": true
+    }
+  }
 }

@@ -10,10 +10,11 @@ use anyhow::Result;
 use jiff::Timestamp;
 
 use crate::changes::{Change, ChangeSet, Kind, parse_changes};
-use crate::cli::FilesArgs;
+use crate::cli::{FilesArgs, Scope};
+use crate::index::{Index, Kinds};
 use crate::query::fold;
 use crate::redact::clean;
-use crate::scan::{Session, Store, scan, warn_unreadable};
+use crate::store::{Session, Store, warn_unreadable};
 use crate::text::{count, excerpt, home_relative, local_time, short, size};
 use crate::transcript::{Entry, Include, Message, Speaker, Title, parse_line};
 
@@ -55,7 +56,43 @@ pub(crate) fn run(store: &Store, args: &FilesArgs) -> Result<String> {
     };
     // A fork repeats what came before it; the session that is older keeps it.
     sessions.sort_by_key(|session| session.modified);
+    let (found, bytes) = load(&mut Index::open(store), &sessions);
 
+    let mut seen = HashSet::new();
+    let mut groups: Vec<Group<'_>> = sessions
+        .iter()
+        .zip(found)
+        .map(|(session, found)| group(session, found, &args.scope, args.path.as_deref(), &mut seen))
+        .filter(|group| !group.requests.is_empty())
+        .collect();
+    groups.sort_by_key(|group| Reverse(group.requests[0].last));
+
+    let seconds = started.elapsed().as_secs_f64();
+    let sessions = count(sessions.len(), "session", "sessions");
+    let scope = format!("{sessions}, {}, {seconds:.1} s", size(bytes));
+    Ok(render(&groups, args, &scope))
+}
+
+/// Shows the files that were changed for one request, or for the latest one that changed any.
+pub(crate) fn changed_for(
+    index: &mut Index<'_>,
+    session: &Session,
+    request: Option<&str>,
+    scope: &Scope,
+) -> Option<String> {
+    let found = load(index, &[session]).0.pop()?;
+    let group = group(session, found, scope, None, &mut HashSet::new());
+    let request = group.requests.iter().find(|changed| {
+        let message = changed.message.as_ref().map(|message| &message.id);
+        request.is_none_or(|id| message.is_some_and(|message| message == id))
+    })?;
+    let mut out = String::new();
+    render_request(&mut out, session, request, 12);
+    Some(out)
+}
+
+/// Reads requests and changes, those by subagents included, and says how much there was.
+fn load(index: &mut Index<'_>, sessions: &[&Session]) -> (Vec<Vec<Found>>, u64) {
     let subagents: Vec<(usize, Session)> = sessions
         .iter()
         .enumerate()
@@ -66,31 +103,18 @@ pub(crate) fn run(store: &Store, args: &FilesArgs) -> Result<String> {
         .collect();
     let subagent_sessions: Vec<&Session> = subagents.iter().map(|(_, session)| session).collect();
 
-    let (mut found, unreadable) = scan(&sessions, |_, line| read_line(line));
+    let wanted = Kinds::TITLE.and(Kinds::USER).and(Kinds::CHANGE);
+    let (mut found, unreadable) = index.visit(sessions, wanted, |_, line| read_line(line));
     warn_unreadable(&unreadable);
-    let (changed, unreadable) = scan(&subagent_sessions, |_, line| {
+    let (changed, unreadable) = index.visit(&subagent_sessions, Kinds::CHANGE, |_, line| {
         parse_changes(line).map(Found::Changed)
     });
     warn_unreadable(&unreadable);
     for ((index, _), changed) in subagents.iter().zip(changed) {
         found[*index].extend(changed);
     }
-
-    let mut seen = HashSet::new();
-    let mut groups: Vec<Group<'_>> = sessions
-        .iter()
-        .zip(found)
-        .map(|(session, found)| group(session, found, args, &mut seen))
-        .filter(|group| !group.requests.is_empty())
-        .collect();
-    groups.sort_by_key(|group| Reverse(group.requests[0].last));
-
     let bytes = sessions.iter().chain(&subagent_sessions);
-    let bytes: u64 = bytes.map(|session| session.len).sum();
-    let seconds = started.elapsed().as_secs_f64();
-    let sessions = count(sessions.len(), "session", "sessions");
-    let scope = format!("{sessions}, {}, {seconds:.1} s", size(bytes));
-    Ok(render(&groups, args, &scope))
+    (found, bytes.map(|session| session.len).sum())
 }
 
 fn read_line(line: &[u8]) -> Option<Found> {
@@ -109,7 +133,8 @@ fn read_line(line: &[u8]) -> Option<Found> {
 fn group<'a>(
     session: &'a Session,
     found: Vec<Found>,
-    args: &FilesArgs,
+    scope: &Scope,
+    path: Option<&str>,
     seen: &mut HashSet<String>,
 ) -> Group<'a> {
     let mut title = Title::default();
@@ -126,12 +151,12 @@ fn group<'a>(
     asked.sort_by(|a, b| a.time.cmp(&b.time));
     changed.sort_by(|a, b| a.time.cmp(&b.time));
 
-    let path = args.path.as_deref().map(fold);
+    let path = path.map(fold);
     let mut requests: Vec<Request> = Vec::new();
     let mut current = None;
     for changes in changed {
         let time: Option<Timestamp> = changes.time.parse().ok();
-        if !args.scope.contains(time) || !seen.insert(changes.id) {
+        if !scope.contains(time) || !seen.insert(changes.id) {
             continue;
         }
         let position = asked.partition_point(|message| message.time <= changes.time);
@@ -230,6 +255,7 @@ fn render(groups: &[Group<'_>], args: &FilesArgs, scope: &str) -> String {
         "{} changed files ({scope})\n",
         count(total, "request", "requests")
     );
+    let limit = if args.full { usize::MAX } else { FILE_LIMIT };
     let mut left = args.limit;
     for group in groups {
         let shown: Vec<&Request> = group
@@ -245,7 +271,7 @@ fn render(groups: &[Group<'_>], args: &FilesArgs, scope: &str) -> String {
         let label = group.session.label(shown[0].cwd.as_deref());
         let _ = writeln!(out, "\n{label}{}", group.title.quoted());
         for request in shown {
-            render_request(&mut out, group.session, request, args.full);
+            render_request(&mut out, group.session, request, limit);
         }
     }
     if total > args.limit {
@@ -255,7 +281,7 @@ fn render(groups: &[Group<'_>], args: &FilesArgs, scope: &str) -> String {
     out
 }
 
-fn render_request(out: &mut String, session: &Session, request: &Request, is_full: bool) {
+fn render_request(out: &mut String, session: &Session, request: &Request, limit: usize) {
     let id = session.short_id();
     let _ = match &request.message {
         Some(message) => writeln!(
@@ -267,7 +293,6 @@ fn render_request(out: &mut String, session: &Session, request: &Request, is_ful
         ),
         None => writeln!(out, "  before the first message  {id}"),
     };
-    let limit = if is_full { usize::MAX } else { FILE_LIMIT };
     for file in request.files.iter().take(limit) {
         let change = &file.change;
         let path = match request.cwd.as_deref() {

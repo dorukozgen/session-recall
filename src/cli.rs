@@ -6,7 +6,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ToSpan, ZonedDateTime};
 
-/// Search and read your past Claude Code sessions.
+/// Recall what was said and done in your past Claude Code sessions.
 #[derive(Debug, Parser)]
 #[command(version, about)]
 pub struct Cli {
@@ -26,10 +26,18 @@ pub enum Command {
     List(ListArgs),
     /// Show which files were changed, and what the user had asked for
     Files(FilesArgs),
+    /// Find what fits a question best, in whatever words it is asked
+    Recall(RecallArgs),
+    /// Answer an event of Claude Code. The plugin runs this
+    #[command(hide = true)]
+    Hook,
+    /// Look at everything once, so that the next command is fast. The plugin runs this
+    #[command(hide = true)]
+    Warm,
 }
 
 /// Which sessions and which period to look at.
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Clone, Args)]
 pub struct Scope {
     /// Only projects whose path contains this text ("." is the current folder)
     #[arg(short, long)]
@@ -99,6 +107,17 @@ pub struct ReadArgs {
     /// Show long messages in full
     #[arg(long)]
     pub full: bool,
+}
+
+/// Arguments of `recall`.
+#[derive(Debug, Args)]
+pub struct RecallArgs {
+    /// The question, or just what it is about. Not every word has to be found
+    #[arg(required = true)]
+    pub question: Vec<String>,
+    /// Which sessions to look at.
+    #[command(flatten)]
+    pub scope: Scope,
 }
 
 /// Arguments of `list`.

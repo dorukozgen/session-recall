@@ -1,0 +1,193 @@
+//! Finds the sessions that Claude Code has stored.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use anyhow::{Context, Result, bail};
+use jiff::Timestamp;
+
+use crate::cli::Scope;
+use crate::query::fold;
+use crate::redact::clean;
+use crate::text::{home_relative, short};
+
+/// The folder where Claude Code keeps its sessions.
+#[derive(Debug)]
+pub(crate) struct Store {
+    /// The folder that has a folder for every project.
+    pub projects: PathBuf,
+    /// Every session, in no particular order.
+    pub sessions: Vec<Session>,
+}
+
+/// One transcript file.
+#[derive(Debug)]
+pub(crate) struct Session {
+    pub id: String,
+    pub path: PathBuf,
+    /// The project path as Claude Code encodes it in a folder name.
+    pub project: String,
+    pub len: u64,
+    pub modified: SystemTime,
+}
+
+impl Session {
+    /// The part of the id used in references.
+    pub(crate) fn short_id(&self) -> &str {
+        short(&self.id)
+    }
+}
+
+impl Store {
+    pub(crate) fn open() -> Result<Self> {
+        let config = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+            Some(dir) => PathBuf::from(dir),
+            None => std::env::home_dir()
+                .context("cannot find the home folder")?
+                .join(".claude"),
+        };
+        Self::open_at(&config.join("projects"))
+    }
+
+    pub(crate) fn open_at(projects: &Path) -> Result<Self> {
+        let folders = fs::read_dir(projects)
+            .with_context(|| format!("cannot read sessions in {}", projects.display()))?;
+        let mut sessions = Vec::new();
+        for folder in folders {
+            let folder = folder?;
+            // Anything unreadable or already gone is not a session we can search.
+            let Ok(files) = fs::read_dir(folder.path()) else {
+                continue;
+            };
+            let project = folder.file_name().to_string_lossy().into_owned();
+            sessions.extend(
+                files
+                    .flatten()
+                    .filter_map(|file| Session::from_file(&file, &project)),
+            );
+        }
+        Ok(Self {
+            projects: projects.to_owned(),
+            sessions,
+        })
+    }
+
+    /// Picks the sessions worth opening.
+    pub(crate) fn select(&self, scope: &Scope) -> Result<Vec<&Session>> {
+        let current = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
+        let here = match scope.project.as_deref() {
+            Some(".") => Some(encode_project(&std::env::current_dir()?.to_string_lossy())),
+            _ => None,
+        };
+        // A folder may be spelled with or without the accents the user types.
+        let project = scope.project.as_deref().map(|project| {
+            [project.to_lowercase(), fold(project)].map(|project| encode_project(&project))
+        });
+        Ok(self
+            .sessions
+            .iter()
+            .filter(|session| scope.include_current || current.as_deref() != Some(&session.id))
+            .filter(|session| match (&here, &project) {
+                (Some(here), _) => session.project == *here,
+                (None, Some(project)) => {
+                    let folder = session.project.to_lowercase();
+                    project.iter().any(|project| folder.contains(project))
+                }
+                (None, None) => true,
+            })
+            // A file last written before the period cannot hold anything from it.
+            .filter(|session| {
+                scope.since.is_none_or(|since| {
+                    Timestamp::try_from(session.modified).is_ok_and(|modified| modified >= since)
+                })
+            })
+            .collect())
+    }
+
+    /// Finds the one session whose id begins with `prefix`.
+    pub(crate) fn resolve(&self, prefix: &str) -> Result<&Session> {
+        if prefix.len() < 4 {
+            bail!("{prefix:?} is too short, use an id printed by search or list");
+        }
+        let found: Vec<&Session> = self
+            .sessions
+            .iter()
+            .filter(|session| session.id.starts_with(prefix))
+            .collect();
+        match found.as_slice() {
+            [] => bail!("no session begins with {prefix:?}"),
+            [session] => Ok(session),
+            several => {
+                let ids: Vec<&str> = several.iter().map(|session| session.id.as_str()).collect();
+                bail!("several sessions begin with {prefix:?}: {}", ids.join(", "))
+            }
+        }
+    }
+}
+
+impl Session {
+    /// Where the session ran, given the folder one of its lines names.
+    pub(crate) fn label(&self, cwd: Option<&str>) -> String {
+        clean(&cwd.map_or_else(|| self.project.clone(), home_relative))
+    }
+
+    /// The transcripts of the subagents this session started.
+    pub(crate) fn subagents(&self) -> Vec<Self> {
+        let folder = self.path.with_extension("").join("subagents");
+        // Most sessions have none.
+        let Ok(files) = fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        files
+            .flatten()
+            .filter_map(|file| Self::from_file(&file, &self.project))
+            .collect()
+    }
+
+    fn from_file(file: &fs::DirEntry, project: &str) -> Option<Self> {
+        let path = file.path();
+        if path.extension()? != "jsonl" {
+            return None;
+        }
+        let info = file.metadata().ok().filter(fs::Metadata::is_file)?;
+        Some(Self {
+            id: path.file_stem()?.to_str()?.to_owned(),
+            project: project.to_owned(),
+            len: info.len(),
+            modified: info.modified().ok()?,
+            path,
+        })
+    }
+}
+
+/// Tells the user which sessions are missing from the result.
+pub(crate) fn warn_unreadable(sessions: &[&Session]) {
+    for session in sessions {
+        eprintln!(
+            "session-recall: skipped {}, it cannot be read",
+            session.path.display()
+        );
+    }
+}
+
+/// Encodes a path the way Claude Code names its project folders.
+pub(crate) fn encode_project(path: &str) -> String {
+    path.encode_utf16()
+        .map(|unit| match u8::try_from(unit) {
+            Ok(byte) if byte.is_ascii_alphanumeric() => char::from(byte),
+            _ => '-',
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_folders_are_named_like_claude_code_names_them() {
+        assert_eq!(encode_project("/home/a/my_app.rs"), "-home-a-my-app-rs");
+        assert_eq!(encode_project("/ş"), "--");
+    }
+}

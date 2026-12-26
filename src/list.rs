@@ -10,9 +10,10 @@ use jiff::Timestamp;
 use rayon::prelude::*;
 
 use crate::cli::ListArgs;
+use crate::lines::{read_end, read_start};
 use crate::query::Query;
 use crate::redact::clean;
-use crate::scan::{Session, Store, read_end, read_start, warn_unreadable};
+use crate::store::{Session, Store, warn_unreadable};
 use crate::text::{count, excerpt, local_time, size};
 use crate::transcript::{Entry, Include, Speaker, Title, parse_line};
 
@@ -102,12 +103,13 @@ fn summarize<'a>(session: &'a Session, query: Option<&Query>) -> io::Result<Opti
     let title = if !title.is_empty() && is_match(&named) {
         title.quoted()
     } else {
-        let first = read_start(session, first_request)?.unwrap_or_default();
+        // Cleaned before it is matched, so that nobody can guess at a hidden secret.
+        let first = clean(&read_start(session, first_request)?.unwrap_or_default());
         if !is_match(&format!("{named}  {first}")) {
             return Ok(None);
         }
         if title.is_empty() && !first.is_empty() {
-            format!("  {}", excerpt(&clean(&first), 0, TITLE_LENGTH))
+            format!("  {}", excerpt(&first, 0, TITLE_LENGTH))
         } else {
             title.quoted()
         }

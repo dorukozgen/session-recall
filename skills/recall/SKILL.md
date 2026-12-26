@@ -7,39 +7,30 @@ allowed-tools: Bash(session-recall *)
 
 # Recall past sessions
 
-Find what was said in an earlier session with the `session-recall` command, then answer from it.
+Answer from what was said and done in earlier sessions.
 
-## 1. Pick the command that fits the question
+## 1. Start with what is already here
 
-| Question | Command |
+The question was looked up when this skill opened. If something was found, it is next to this text and says that session-recall has already looked it up. If there is nothing like that, begin with `session-recall recall <question>`. The first time, that can take a minute or two.
+
+- When it holds the answer, answer right away. Running a command to see the same again only takes time.
+- The excerpts were picked by their words. Judge which ones are really about the question and pass over the others.
+
+## 2. Look further only when something is missing
+
+| What is missing | Command |
 |---|---|
-| What was said, decided or tried? | `session-recall search redirect rule --project shop` |
-| Which files did we change, and what for? | `session-recall files --project shop` |
-| When was this file changed, and why? | `session-recall files --path cart.rs` |
-| Which sessions are there? Which one is called ...? | `session-recall list`, `session-recall list checkout work` |
-| What happened in this session? | `session-recall read 7c1e09ab` |
+| Any result, or a better one: ask in other words, or in the language it was talked about | `session-recall recall coupon field in the cart` |
+| The conversation around an excerpt | `session-recall read 7c1e09ab:5d20f3aa --after 20` |
+| How a session ended | `session-recall read 7c1e09ab` |
+| Which files were changed, and what for | `session-recall files --project shop`, `session-recall files 7c1e09ab` |
+| When and why a file was changed | `session-recall files --path cart.rs` |
+| Which sessions there are, or one by its name | `session-recall list`, `session-recall list checkout work` |
+| Every message that has certain words | `session-recall search redirect rule` |
 
-All of them take `--project <part of the path>` (`.` is the current folder), `--since 7d` and `--until 2026-12-31`, except `read`. The running session is left out.
-
-For `search`:
-
-- Use one to three distinctive words. A message has to contain all of them.
-- Case and accents are ignored, and a word also matches longer words it begins (`plan` finds `planned`).
-- The user and Claude may have used other words, or another language. Try synonyms before giving up.
-- `--from user` or `--from claude` keeps one side of the conversation.
-- Only the conversation is searched. Add `--tools` to look for commands, file contents and error messages, and `--summaries` for what was written when a session was compacted.
-
-`files` groups changes by the request they were made for, newest first. It covers edits, shell commands and subagents, but not what the user changed by hand, and it shows what was done then: check git or the files for what is there now.
-
-The first run gets the program ready, which can take a minute or two.
-
-## 2. Read around the best matches
-
-```bash
-session-recall read 7c1e09ab:5d20f3aa --after 20
-```
-
-A list of files can answer a question by itself. An excerpt cannot: read the conversation around it, and follow the `earlier` and `later` lines while they add something. A session id alone shows how that session ended.
+- `--project <part of the path>` (`.` is the current folder), `--since 7d` and `--until 2026-12-31` narrow all of them except `read`.
+- `search --tools` also looks at commands, file contents and error messages, `--summaries` at what was written when a session was compacted. `search` needs every word to be there; `recall` does not.
+- `files` covers edits, shell commands and subagents, but not what the user changed by hand.
 
 ## 3. Answer
 

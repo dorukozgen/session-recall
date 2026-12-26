@@ -27,7 +27,7 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Text that could be a credential, decided by [`is_credential`].
 static CANDIDATE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?:sk|pk|rk)[-_][A-Za-z0-9_-]{16,}|[A-Za-z0-9_-]{32,}"));
+    LazyLock::new(|| pattern(r"(?:sk|pk|rk)[-_][A-Za-z0-9_-]{16,}|[A-Za-z0-9_-]{26,}"));
 
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
@@ -73,19 +73,31 @@ fn is_bidi_control(c: char) -> bool {
 }
 
 fn is_credential(word: &str) -> bool {
-    let has = |test: fn(&u8) -> bool| word.as_bytes().iter().any(test);
-    if !has(u8::is_ascii_digit) {
+    let count = |test: fn(&u8) -> bool| word.bytes().filter(test).count();
+    if count(u8::is_ascii_digit) == 0 {
         return false;
     }
-    // Names, slugs, hashes and UUIDs do not mix digits with both letter cases.
-    if has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase) && word.len() >= 20 {
-        return true;
-    }
-    // "sk-or-v1-" and others are followed by one long run, unlike "task-2026-12-01".
     let has_key_prefix = ["sk-", "sk_", "pk-", "pk_", "rk-", "rk_"]
         .iter()
         .any(|prefix| word.contains(prefix));
-    has_key_prefix && word.split(['-', '_']).any(|part| part.len() >= 16)
+    // Names, slugs, hashes and UUIDs do not mix digits with both letter cases.
+    let is_mixed = count(u8::is_ascii_uppercase) > 0 && count(u8::is_ascii_lowercase) > 0;
+    if is_mixed && word.len() >= if has_key_prefix { 20 } else { 32 } {
+        return true;
+    }
+    // "sk-or-v1-" and others are followed by one long run, unlike "task-2026-12-01".
+    if has_key_prefix && word.split(['-', '_']).any(|part| part.len() >= 16) {
+        return true;
+    }
+    // Many services write their keys as "ab_" and a long run of letters and digits.
+    word.split_once('_').is_some_and(|(prefix, run)| {
+        let digits = run.bytes().filter(u8::is_ascii_digit).count();
+        let is_random = run.len() >= 24 && digits >= 4 && run.len() - digits >= 4;
+        let is_one_run = run.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        // Numbers of messages and calls, which are all over the output of tools.
+        let is_id = ["msg", "toolu", "req", "call", "run", "resp", "evt"].contains(&prefix);
+        is_random && is_one_run && !is_id
+    })
 }
 
 fn mask_assignment(found: &Captures<'_>) -> String {
@@ -123,6 +135,8 @@ mod tests {
             format!("keysk-proj-{fake}"),
             format!("here it is {fake}{fake}"),
             format!("sk-or-v1-{}", fake.to_lowercase()),
+            format!("ok_{}", fake.to_lowercase()),
+            format!("use this: ok_{} api key", fake.to_lowercase()),
             format!("keysk-or-v1-{}", fake.to_lowercase()),
             format!("API_KEY={fake}"),
             format!("Authorization: Bearer {fake}"),
@@ -152,6 +166,9 @@ mod tests {
             "task-2026-12-01-plan-for-the-release",
             "7c1e09ab-1d2e-4f3a-8b4c-5d6e7f809a1b",
             "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+            "RANLIB_aarch64_apple_darwin=/bin/true",
+            "toolu_01a2b3c4d5e6f7a8b9c0d1e2",
+            "crates_0a1b2c3d4e5f_60718293a4b5",
         ] {
             assert_eq!(clean(text), text);
         }

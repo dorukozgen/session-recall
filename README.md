@@ -1,12 +1,17 @@
 # session-recall
 
-A [Claude Code](https://code.claude.com) plugin that lets Claude search and read your past sessions. What you worked out in one session is there in the next.
+A [Claude Code](https://code.claude.com) plugin that gives every new session the memory of the old ones.
 
-> **You:** We settled on a redirect rule for the shop last month. Which one was it, and why?
+> **You:** What did we decide about the www redirect, and why?
 >
-> **Claude:** You chose a 308 from `www` to the bare domain (session "Domain setup", 14 November). A 301 was ruled out because it lets browsers turn a POST into a GET.
+> **Claude:** You chose a 308 from `www` to the bare domain (session "Checkout bug", 20 November). The 301 from the week before was dropped because browsers turned the checkout POST into a GET.
 
-Claude Code already stores every session on your disk, but a new session cannot see the old ones. This plugin adds a small, fast program that searches them, and a skill that tells Claude when to use it.
+Claude Code already stores every session on your disk, but a new session knows nothing of them. This plugin does two things about that:
+
+- **When your message points to earlier work, the answer is already there.** "What did we decide", "last time", "do you remember", "geçen konuşmuştuk": the plugin looks up what fits and puts it in front of Claude before it starts. That takes about 0.03 seconds, and Claude does not have to run anything.
+- **In all other cases Claude can look for itself**, with a skill and a small, fast program that searches your sessions, lists them and shows which files were changed and why.
+
+It also brings back what the current session has forgotten: what was said before a long session was compacted counts as past.
 
 ## Install
 
@@ -20,18 +25,16 @@ In Claude Code:
 /plugin install session-recall@dorukozgen
 ```
 
-Then start a new session and ask about earlier work, or type `/session-recall:recall` followed by what you are looking for.
-
-The first use downloads a ready-made program of a few megabytes for your computer and checks it. You do not need Rust or anything else.
+Then start a new session. The first message makes the plugin download a ready-made program of a few megabytes for your computer and check it, in the background. From the next message on it works. You do not need Rust or anything else.
 
 | System | Ready-made program | Tried on a real computer |
 |---|---|---|
 | Linux, Intel/AMD | yes | yes |
 | Linux, ARM | yes | not yet |
 | macOS, Apple Silicon and Intel | yes | not yet |
-| Windows, with [Git for Windows](https://git-scm.com/downloads/win) | yes | not yet |
+| Windows, only with [Git for Windows](https://git-scm.com/downloads/win) | yes | not yet |
 
-If the program does not run on your computer, or there is none for it (Alpine Linux, for example), it is built from source instead. That needs [Rust](https://rustup.rs) 1.88 or later. Please [open an issue](https://github.com/dorukozgen/session-recall/issues) when that happens on a system in the table.
+If the program does not run on your computer, or there is none for it (Alpine Linux, for example), it is built from source instead. That needs [Rust](https://rustup.rs) 1.88 or later, and takes a minute or two. If that does not work either, the plugin says so once and stays out of the way. Please [open an issue](https://github.com/dorukozgen/session-recall/issues) when that happens on a system in the table.
 
 To use the command in your own terminal as well, with Rust installed:
 
@@ -41,23 +44,56 @@ cargo install --git https://github.com/dorukozgen/session-recall
 
 ## Use
 
-| Ask Claude | Command it runs |
+Just ask. Claude gets what fits when your message points to earlier work, and otherwise opens the skill. You can open it yourself with `/session-recall:recall` followed by what you are looking for.
+
+These are the commands behind it. They work in your terminal as well.
+
+| Question | Command |
 |---|---|
-| What did we decide about redirects? | `session-recall search redirect rule` |
+| Anything, in your own words | `session-recall recall what did we decide about redirects` |
 | Which files did we change last in the shop, and why? | `session-recall files --project shop` |
 | Which session was the domain setup in? | `session-recall list domain setup` |
 | How did that session end? | `session-recall read 7c1e09ab` |
+| Every message with these words | `session-recall search redirect rule` |
+
+### Recall
+
+The examples are from a small, made-up history.
+
+```console
+$ session-recall recall which redirect did we choose for www
+3 sessions, 3 KB, 0.00 s, the best match holds 100% of the question
+
+~/code/shop  "Checkout bug"
+  2026-11-20 10:01  claude  c1e09ab7:20f3aa5d
+    The 301 redirect turns it into a GET. A 308 redirect for www keeps the method.
+      then user: yes, make it 308
+      then claude: Done, www answers with 308 now.
+  2026-11-20 10:03  claude  c1e09ab7:a1b2c3d6
+    Done, www answers with 308 now.
+  2026-11-20 10:00  user    c1e09ab7:a1b2c3d4
+    the POST from the checkout form gets lost on www
+
+~/code/shop  "Domain setup"
+  2026-11-13 18:40  user    7c1e09ab:91be44c0
+    should www be a redirect rule or a second custom domain?
+      then claude: A redirect rule. One with status 301 is the usual choice.
+  2026-11-13 18:42  claude  7c1e09ab:5d20f3aa
+    A redirect rule. One with status 301 is the usual choice.
+```
+
+`recall` does not need every word to be there. A word counts for as much as it is rare in your history, and the messages that hold the most of them close together come first, with what was said next.
 
 ### Search and read
 
 ```console
 $ session-recall search redirect rule --project shop
-2 matches in 1 session (135 sessions, 2.9 GB, 0.9 s)
+2 matches in 1 session (3 sessions, 3 KB, 0.0 s)
 
 ~/code/shop  "Domain setup"
-  2026-11-14 18:42  claude  7c1e09ab:5d20f3aa
-    …a redirect rule with status 308 keeps the method, so the checkout POST survives…
-  2026-11-14 18:40  user    7c1e09ab:91be44c0
+  2026-11-13 18:42  claude  7c1e09ab:5d20f3aa
+    A redirect rule. One with status 301 is the usual choice.
+  2026-11-13 18:40  user    7c1e09ab:91be44c0
     should www be a redirect rule or a second custom domain?
 
 $ session-recall read 7c1e09ab:5d20f3aa
@@ -69,13 +105,15 @@ $ session-recall read 7c1e09ab:5d20f3aa
 
 ```console
 $ session-recall files --project shop --limit 1
-4 requests changed files (1 session, 12 MB, 0.0 s)
+3 requests changed files (3 sessions, 3 KB, 0.0 s)
 
 ~/code/shop  "Coupons"
-  2026-11-20 10:01  user    b2c3d4e5:0d4e8f21
+  2026-11-20 11:01  user    b2c3d4e5:0d4e8f21
     add a coupon field to the cart
-      2026-11-20 10:19  edited      +42     -7  src/cart.rs
-      2026-11-20 10:14  created    +118     -0  src/coupon.rs
+      2026-11-20 11:19  edited      +42     -7  src/cart.rs
+      2026-11-20 11:14  created    +118     -0  src/coupon.rs
+
+2 earlier requests not shown (raise --limit)
 ```
 
 Changes are grouped by the request they were made for. Edits, shell commands and subagents are covered. What you changed by hand is not.
@@ -84,8 +122,8 @@ Changes are grouped by the request they were made for. Edits, shell commands and
 
 | Option | For | |
 |---|---|---|
-| `--project <text>` | search, list, files | Only projects whose path contains the text, `.` for the current folder |
-| `--since <when>`, `--until <date>` | search, list, files | Only a period: `12h`, `30d`, `2w` or `2026-12-01` |
+| `--project <text>` | all but read | Only projects whose path contains the text, `.` for the current folder |
+| `--since <when>`, `--until <date>` | all but read | Only a period: `12h`, `30d`, `2w` or `2026-12-01` |
 | `--from user\|claude` | search | Only one side of the conversation |
 | `--tools` | search, read | Also tool calls and their output |
 | `--summaries` | search | Also the summaries written when a session was compacted |
@@ -95,34 +133,44 @@ Changes are grouped by the request they were made for. Edits, shell commands and
 
 ## Privacy
 
-- Everything runs on your computer. The program makes no network requests and never writes to your sessions. The one download, on first use, comes from this repository's releases and has to match [checksums.txt](checksums.txt).
-- What Claude reads from an old session becomes part of the current conversation, like any file it opens.
-- Text that looks like a password, key or token is replaced with `[redacted]`, and searching for such a value finds nothing. This is a safety net that works by pattern, not a guarantee.
+- Everything runs on your computer. The program makes no network requests and never writes to your sessions. Only the script that starts it goes online, to download the program once per version. That comes from this repository's releases and has to match [checksums.txt](checksums.txt).
+- What is recalled becomes part of the current conversation, like any file Claude opens. That can be from another project.
+- To be fast, the program remembers where in your sessions the messages are. That index holds positions, the names of the folders and sessions they are in, and nothing of what was said. Only your user can read it. It is in `~/.cache/session-recall` and can be deleted at any time. With `SESSION_RECALL_NO_INDEX=1` it is not kept.
+- Text that looks like a password, key or token is replaced with `[redacted]` before anything is looked for in it, so searching for such a value finds nothing. This is a safety net that works by pattern, not a guarantee.
+
+### Turning the automatic part off
+
+Run `/plugin configure session-recall@dorukozgen` and set "Recall automatically" to off. Claude then only looks when it opens the skill.
 
 ## Good to know
 
-- Only sessions on this computer are searched, and only as long as Claude Code keeps them (`cleanupPeriodDays`, 30 days by default).
+- Messages are recognised as pointing to earlier work in English and Turkish, and in clear cases in German, French, Spanish, Portuguese and Italian. In other languages Claude opens the skill.
+- Nothing is added when little fits, when all that fits are words that are everywhere ("did we commit?"), when the message is long, or when Claude has said something about it since the current conversation began or was last compacted.
+- In auto mode Claude Code checks every command before it runs, which takes 0.5 to 1.6 seconds each time. That does not apply to what the plugin adds by itself. If Claude often looks further, you can allow the command for good with the permission rule `Bash(session-recall *)`. All it can do is read your sessions.
+- Only sessions on this computer are looked at, and only as long as Claude Code keeps them (`cleanupPeriodDays`, 30 days by default).
 - What subagents wrote is not searched. The files they changed are listed.
 - The transcript format is internal to Claude Code and can change. Lines the program does not recognise are skipped.
 - If you would rather not run a downloaded program, set `SESSION_RECALL_FROM_SOURCE=1` before starting Claude Code and it is built from source.
 
 ## Speed
 
-On a laptop with an Intel Core Ultra 5 125U and a real history of 140 sessions (3 GB):
+On a laptop with an Intel Core Ultra 5 125U and a real history of 140 sessions (3 GB), as Claude waits for it:
 
 | | Claude Code's own session tools | session-recall |
 |---|---:|---:|
-| Search every session, tool output included | 4.8 s | **0.5 s** |
-| List the sessions | 0.03 s | 0.06 s |
-| Show how the largest session ended | 0.03 s | 0.05 s |
-| Show which files were changed | not available | 0.4 s |
+| Search every session, tool output included | 6.0 s | **0.1 s** |
+| List the sessions | 0.03 s | 0.04 s |
+| Show how the largest session ended | 0.03 s | 0.06 s |
 
-In four comparisons on the same day, the search was 3 to 10 times as fast. There is no index to build or keep up to date. [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
+What you notice more is the time until Claude has answered a question about earlier work. In a test with five questions it went down from 12.9 to 6.6 seconds when the plugin began to add what fits by itself. The rest is Claude reading and writing.
+
+[Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
 ## Develop
 
 ```bash
 cargo test
+sh tests/launcher.sh
 cargo clippy --all-targets -- -D warnings
 cargo bench
 claude --plugin-dir .

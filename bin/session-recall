@@ -4,10 +4,33 @@
 # does not work, the program is built from source instead.
 set -eu
 
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
-releases="https://github.com/dorukozgen/session-recall/releases/download"
+# This part runs on every call. It starts no other program, which would take
+# longer than most of what session-recall does.
+case $0 in
+    */*) root=${0%/*}/.. ;;
+    *) root=.. ;;
+esac
+version=
+while IFS= read -r line; do
+    case $line in
+        'version = "'*)
+            version=${line#*\"}
+            version=${version%%\"*}
+            break
+            ;;
+    esac
+done <"$root/Cargo.toml"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/session-recall/$version"
+for program in "$cache/session-recall" "$cache/session-recall.exe"; do
+    if [ -x "$program" ]; then
+        exec "$program" "$@"
+    fi
+done
+
+# From here on nothing is ready yet.
+root=$(CDPATH='' cd -- "$root" && pwd -P)
+releases="https://github.com/dorukozgen/session-recall/releases/download"
+work="$cache/preparing"
 
 # Which program fits this computer, by the names in checksums.txt.
 exe=
@@ -46,6 +69,11 @@ checksum() {
     fi
 }
 
+# Whether a program starts on this computer and is the right version.
+works() {
+    [ "$("$1" --version 2>/dev/null | tr -d '\r')" = "session-recall $version" ]
+}
+
 download() {
     [ -z "${SESSION_RECALL_FROM_SOURCE:-}" ] || return 1
     [ -n "$target" ] || return 1
@@ -64,7 +92,7 @@ download() {
         return 1
     fi
     chmod +x "$1"
-    if [ "$("$1" --version 2>/dev/null | tr -d '\r')" != "session-recall $version" ]; then
+    if ! works "$1"; then
         say "the downloaded program does not run on this computer"
         return 1
     fi
@@ -77,22 +105,100 @@ build() {
         return 1
     fi
     say "building version $version, this happens once..."
-    "$cargo" build --release --locked --quiet \
-        --manifest-path "$root/Cargo.toml" --target-dir "$1.build" >&2 &&
-        mv -f "$1.build/release/session-recall$exe" "$1"
+    # In the folder of the plugin: Cargo obeys the settings of the folder it is
+    # started in, and that can be any project.
+    (cd "$root" && "$cargo" build --release --locked --quiet --target-dir "$work/build") >&2 || return 1
+    # It is one folder deeper when a target is set for all of the user's projects.
+    for built in "$work/build/release/session-recall$exe" "$work"/build/*/release/"session-recall$exe"; do
+        if works "$built"; then
+            mv -f "$built" "$1"
+            return
+        fi
+    done
+    say "the program was built but does not run on this computer"
+    return 1
 }
 
-if [ ! -x "$program" ]; then
-    mkdir -p "$cache"
-    # Prepared in a folder of its own and moved into place, so that two sessions
-    # starting at the same time cannot run a half-written program.
-    work=$(mktemp -d "$cache/new.XXXXXX")
+# Whether a file or folder is older than an hour, or a day where `find` cannot tell.
+is_old() {
+    [ -n "$(find "$1" -prune -mmin +60 2>/dev/null || find "$1" -prune -mtime +0 2>/dev/null)" ]
+}
+
+# Takes away what an interrupted preparation left behind. Only one process does
+# that at a time, and it looks once more: by then the folder can be a new one.
+clear_old() {
+    is_old "$work" || return 0
+    ! is_old "$cache/clearing" || rmdir "$cache/clearing" 2>/dev/null || :
+    mkdir "$cache/clearing" 2>/dev/null || return 0
+    ! is_old "$work" || rm -rf "$work"
+    rmdir "$cache/clearing"
+}
+
+# Gets the program ready. Only one process does that at a time, in a folder that
+# is there for as long as it takes. Returns 2 when another one is at it.
+prepare() {
+    if ! mkdir -p "$cache"; then
+        return 1
+    fi
+    [ ! -e "$work" ] || clear_old
+    mkdir "$work" 2>/dev/null || return 2
     trap 'rm -rf "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
     new="$work/session-recall$exe"
-    download "$new" || build "$new" || exit 1
-    mv -f "$new" "$program"
+    if { download "$new" || build "$new"; } && mv -f "$new" "$program"; then
+        rm -f "$cache/failed" "$cache/told"
+        ready=0
+    else
+        ready=1
+    fi
     rm -rf "$work"
-    trap - EXIT
+    trap - EXIT HUP INT TERM
+    return $ready
+}
+
+# A message should not have to wait for this. The hook does it in the background,
+# and everything is ready for one of the next messages.
+if [ "${1:-}" = hook ]; then
+    # Who turned the automatic part off wants nothing to happen by itself. The
+    # first command prepares the program then.
+    [ "${CLAUDE_PLUGIN_OPTION_AUTOMATIC:-}" != false ] || exit 0
+    if [ -e "$cache/failed" ] && mv "$cache/failed" "$cache/told"; then
+        echo '{"systemMessage":"session-recall could not set up its program, so it does nothing for now. To see why, ask Claude to run: session-recall --version"}'
+    fi
+    # What did not work is not tried again before the next day.
+    if [ -e "$cache/told" ] && [ -z "$(find "$cache/told" -prune -mtime +0)" ]; then
+        exit 0
+    fi
+    (
+        code=0
+        prepare || code=$?
+        if [ $code = 0 ]; then
+            "$program" warm
+        elif [ $code = 1 ] && [ -e "$cache/told" ]; then
+            touch "$cache/told"
+        elif [ $code = 1 ]; then
+            touch "$cache/failed"
+        fi
+    ) </dev/null >/dev/null 2>&1 &
+    exit 0
 fi
 
-exec "$program" "$@"
+code=0
+prepare || code=$?
+if [ $code = 2 ]; then
+    say "version $version is being prepared by another session, waiting for it..."
+    seconds=0
+    while [ -d "$work" ] && [ ! -x "$program" ] && [ $seconds -lt 100 ]; do
+        sleep 1
+        seconds=$((seconds + 1))
+    done
+    code=0
+    [ -x "$program" ] || prepare || code=$?
+fi
+case $code in
+    0) exec "$program" "$@" ;;
+    2) say "it is still not ready, try again in a minute" ;;
+    # The user knows now, so the hook does not have to say it again.
+    *) [ ! -d "$cache" ] || { rm -f "$cache/failed" && touch "$cache/told"; } ;;
+esac
+exit 1
