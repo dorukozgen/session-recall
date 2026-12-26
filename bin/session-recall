@@ -1,29 +1,97 @@
 #!/bin/sh
-# Runs session-recall. The first run of each version builds it from source, so
-# the repository carries no binaries and works on every platform Rust supports.
+# Runs session-recall. The first run of each version downloads the program for
+# this computer and checks it against checksums.txt. Where there is none, or it
+# does not work, the program is built from source instead.
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
+releases="https://github.com/dorukozgen/session-recall/releases/download"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/session-recall/$version"
-program="$cache/session-recall"
 
-if [ ! -x "$program" ]; then
+# Which program fits this computer, by the names in checksums.txt.
+exe=
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
+    Linux-aarch64 | Linux-arm64) target=aarch64-unknown-linux-gnu ;;
+    Darwin-x86_64) target=x86_64-apple-darwin ;;
+    Darwin-arm64) target=aarch64-apple-darwin ;;
+    # Git Bash. Windows on ARM runs this program as well.
+    MINGW* | MSYS*) target=x86_64-pc-windows-gnu exe=.exe ;;
+    *) target= ;;
+esac
+program="$cache/session-recall$exe"
+
+say() {
+    echo "session-recall: $*" >&2
+}
+
+# Both print nothing and fail when the needed tool is missing.
+fetch() {
+    if command -v curl >/dev/null; then
+        curl --fail --silent --location --proto '=https' --max-time 120 --output "$2" "$1"
+    elif command -v wget >/dev/null; then
+        wget --quiet --https-only --timeout=30 --output-document="$2" "$1"
+    else
+        return 1
+    fi
+}
+checksum() {
+    if command -v sha256sum >/dev/null; then
+        sha256sum "$1"
+    elif command -v shasum >/dev/null; then
+        shasum -a 256 "$1"
+    else
+        return 1
+    fi
+}
+
+download() {
+    [ -z "${SESSION_RECALL_FROM_SOURCE:-}" ] || return 1
+    [ -n "$target" ] || return 1
+    name="session-recall-$target$exe"
+    expected=$(sed -n "s/^\([0-9a-f]\{64\}\)  $name\$/\1/p" "$root/checksums.txt" 2>/dev/null) || return 1
+    [ -n "$expected" ] || return 1
+
+    say "downloading version $version, this happens once..."
+    if ! fetch "$releases/v$version/$name" "$1"; then
+        say "the download failed"
+        return 1
+    fi
+    actual=$(checksum "$1") || return 1
+    if [ "${actual%% *}" != "$expected" ]; then
+        say "the download does not match its checksum and is not used"
+        return 1
+    fi
+    chmod +x "$1"
+    if [ "$("$1" --version 2>/dev/null | tr -d '\r')" != "session-recall $version" ]; then
+        say "the downloaded program does not run on this computer"
+        return 1
+    fi
+}
+
+build() {
     cargo=$(command -v cargo || printf '%s' "$HOME/.cargo/bin/cargo")
     if [ ! -x "$cargo" ]; then
-        echo "session-recall: the first run needs Rust, install it from https://rustup.rs" >&2
-        exit 1
+        say "there is no ready-made program for this computer, and building one needs Rust: https://rustup.rs"
+        return 1
     fi
-    echo "session-recall: building version $version, this happens once..." >&2
-    mkdir -p "$cache"
-    # Built in a folder of its own and moved into place, so that two sessions
-    # starting at the same time cannot run a half-written program.
-    build=$(mktemp -d "$cache/build.XXXXXX")
-    trap 'rm -rf "$build"' EXIT
+    say "building version $version, this happens once..."
     "$cargo" build --release --locked --quiet \
-        --manifest-path "$root/Cargo.toml" --target-dir "$build" >&2
-    mv -f "$build/release/session-recall" "$program"
-    rm -rf "$build"
+        --manifest-path "$root/Cargo.toml" --target-dir "$1.build" >&2 &&
+        mv -f "$1.build/release/session-recall$exe" "$1"
+}
+
+if [ ! -x "$program" ]; then
+    mkdir -p "$cache"
+    # Prepared in a folder of its own and moved into place, so that two sessions
+    # starting at the same time cannot run a half-written program.
+    work=$(mktemp -d "$cache/new.XXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    new="$work/session-recall$exe"
+    download "$new" || build "$new" || exit 1
+    mv -f "$new" "$program"
+    rm -rf "$work"
     trap - EXIT
 fi
 
