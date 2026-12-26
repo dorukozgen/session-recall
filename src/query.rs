@@ -114,13 +114,28 @@ fn tightest_span(places: &[(usize, usize)], words: usize) -> (usize, usize) {
     best
 }
 
+/// Finds where a word begins a word of the text.
 pub(crate) fn word_starts<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
-    memmem::find_iter(text.as_bytes(), word).filter(|&at| {
-        !text[..at]
-            .chars()
-            .next_back()
-            .is_some_and(char::is_alphanumeric)
+    // Where there are no spaces a word can begin after any letter.
+    let is_anywhere = word.starts_with(is_unspaced);
+    memmem::find_iter(text.as_bytes(), word).filter(move |&at| {
+        let before = text[..at].chars().next_back();
+        is_anywhere || !before.is_some_and(|c| c.is_alphanumeric() && !is_unspaced(c))
     })
+}
+
+/// Whether a letter is from a script that is written without spaces between
+/// words, as for Chinese, Japanese and Thai.
+pub(crate) fn is_unspaced(c: char) -> bool {
+    matches!(c,
+        '\u{e00}'..='\u{eff}'
+        | '\u{1000}'..='\u{109f}'
+        | '\u{1780}'..='\u{17ff}'
+        | '\u{3040}'..='\u{30ff}'
+        | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{20000}'..='\u{3ffff}')
 }
 
 /// Tells whether a folded line of JSON can hold a word in one of its strings.
@@ -251,6 +266,15 @@ mod tests {
 
     fn find(query: &str, text: &str) -> Option<Match> {
         Query::parse(query).unwrap().find(text)
+    }
+
+    #[test]
+    fn words_are_found_where_there_are_no_spaces() {
+        let finds = |query: &str, text: &str| Query::parse(query).unwrap().find(text).is_some();
+        assert!(finds("登录", "我们决定了登录页面的颜色"));
+        assert!(finds("redis", "使用redis缓存"));
+        assert!(finds("カート", "新しいカートの色"));
+        assert!(!finds("log", "blog"));
     }
 
     #[test]

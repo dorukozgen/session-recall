@@ -373,7 +373,9 @@ fn split_off_known(
 /// The one that fits best is always among them, even where others are ahead of
 /// it for being newer or in a session with a fitting name.
 fn pick(candidates: &[Candidate]) -> Vec<&Candidate> {
-    let best = candidates.iter().max_by(|a, b| a.fit.total_cmp(&b.fit));
+    // The first of several that fit as well, as copies in forked sessions do.
+    let best = candidates.iter().rev();
+    let best = best.max_by(|a, b| a.fit.total_cmp(&b.fit));
     let mut seen = HashSet::new();
     let mut turns = HashSet::new();
     let mut picked: Vec<&Candidate> = Vec::new();
@@ -401,8 +403,8 @@ fn pick(candidates: &[Candidate]) -> Vec<&Candidate> {
     picked
 }
 
-/// Shares the room between matches. When one is far ahead it gets nearly all of
-/// it, and when many are alike there is a little of each.
+/// Shares the room between matches. When one is far ahead it gets more than half
+/// of it, and when many are alike there is a little of each.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

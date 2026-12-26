@@ -194,7 +194,8 @@ fn for_skill(event: &Event, arguments: &str) -> Option<String> {
     let asked = asked
         .filter(|asked| !asked.starts_with('/') && asked.chars().nth(LONGEST_MESSAGE).is_none());
     let question = Question {
-        text: &format!("{arguments} {}", asked.unwrap_or_default()),
+        // Apart, because they can be in two languages.
+        text: &format!("{arguments}\n{}", asked.unwrap_or_default()),
         sessions: &sessions,
         here: Some(encode_project(&event.cwd)),
         asked_in: Some(&event.session_id),

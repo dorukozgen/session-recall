@@ -6,8 +6,8 @@
 
 use std::collections::HashSet;
 
-use crate::language::Language;
-use crate::query::{can_hold, fold, word_starts};
+use crate::language::{Language, is_form_of, is_name};
+use crate::query::{can_hold, fold, is_unspaced, word_starts};
 
 // The numbers here and in `recall` are those that found the right exchange most
 // often, for questions like the ones people ask. `docs/benchmarks.md` says how.
@@ -23,22 +23,24 @@ const LONGER: f64 = 0.4;
 const MOST_TERMS: usize = 32;
 /// A history with fewer messages is weighed as if it had this many.
 const SHORT_HISTORY: usize = 1000;
+/// Longer than this no word is one that has other forms.
+const LONGEST_WORD: usize = 40;
 /// How often one word is looked at in one text.
 const MOST_SPOTS: usize = 64;
 
 /// The words that say what a question is about.
 pub(crate) struct Topic {
     terms: Vec<Term>,
-    language: &'static Language,
 }
 
 struct Term {
     word: String,
+    language: &'static Language,
     /// The word without its ending: "oturum" for "oturumlarini".
     root: String,
-    /// Whether the root is short of a letter that is not the same in all forms:
-    /// "kitap", but "kitabi".
-    is_open: bool,
+    /// The letter after the root that is not the same in all forms: "kitap",
+    /// but "kitabi".
+    lost: Option<char>,
     /// The beginning that other forms of the word share in most languages.
     beginning: String,
 }
@@ -58,35 +60,22 @@ pub(crate) struct Weights(Vec<f64>);
 impl Topic {
     /// Takes the topic out of a question, or returns `None` when it names none.
     pub(crate) fn of(question: &str) -> Option<Self> {
-        let folded = fold(question);
-        let language = Language::of(question, &folded);
-        let mut seen = HashSet::new();
+        let whole = Language::of(question).unwrap_or_else(Language::english);
         let mut terms: Vec<Term> = Vec::new();
-        let is_sign = |c: char| !c.is_alphanumeric();
-        let is_useful = |word: &&str| word.chars().nth(1).is_some() && !language.is_common(word);
-        for word in folded.split_whitespace() {
-            // An apostrophe sets off an ending, as in "Claude's" and "Istanbul'da",
-            // or else a word that says nothing, as in "l'utente".
-            let (before, after) = word.split_once(['\'', '’']).unwrap_or((word, ""));
-            let before = before.trim_matches(is_sign);
-            let word = if language.is_common(before) {
-                after.trim_matches(is_sign)
-            } else {
-                before
-            };
-            let word = language.without_past(word);
-            // A name such as "pool.ts" counts as a whole, and so do its parts.
-            let parts = word.split(is_sign).filter(|part| !part.is_empty());
-            let is_name = parts.clone().any(|part| !language.is_common(part));
-            let whole = Some(word).filter(|word| is_name && is_useful(word));
-            let parts = parts.filter(is_useful);
-            for term in whole.into_iter().chain(parts) {
-                if terms.len() < MOST_TERMS && seen.insert(term.to_owned()) {
-                    terms.push(Term::new(term, language));
+        // One line can be in another language than the next.
+        for line in question.lines() {
+            let language = Language::of(line).unwrap_or(whole);
+            for word in line
+                .split_whitespace()
+                .flat_map(|word| words_of(word, line, language))
+            {
+                let is_new = terms.iter().all(|term| term.word != word);
+                if is_new && terms.len() < MOST_TERMS {
+                    terms.push(Term::new(word, language));
                 }
             }
         }
-        (!terms.is_empty()).then_some(Self { terms, language })
+        (!terms.is_empty()).then_some(Self { terms })
     }
 
     /// Tells whether a folded line of JSON can hold any word of the topic.
@@ -104,7 +93,7 @@ impl Topic {
             let found = starts.map(|at| Spot {
                 at,
                 term: number,
-                likeness: term.likeness(&folded[at..], self.language),
+                likeness: term.likeness(&folded[at..]),
             });
             spots.extend(found.filter(|spot| spot.likeness > 0.0).take(MOST_SPOTS));
         }
@@ -150,14 +139,69 @@ impl Topic {
     }
 }
 
-impl Term {
-    fn new(word: &str, language: &Language) -> Self {
-        let length = word.chars().count();
-        let has_forms = length > 4 && word.chars().all(char::is_alphabetic);
-        let (root, is_open) = if has_forms {
-            language.root(word)
+/// Takes the words out of a piece of a question that say what it is about, folded.
+fn words_of(piece: &str, line: &str, language: &Language) -> Vec<String> {
+    let is_sign = |c: char| !c.is_alphanumeric();
+    // These can make a name of a letter: "C++", "F#".
+    let is_sign_but_name = |c: char| is_sign(c) && c != '+' && c != '#';
+    let piece = piece.trim_matches(is_sign_but_name);
+    // An apostrophe sets off an ending, as in "Claude's" and "Istanbul'da", or
+    // else a word that says nothing, as in "l'utente".
+    let piece = match piece.split_once(['\'', '’']) {
+        Some((before, after)) if language.joins && language.is_common(&fold(before)) => after,
+        Some((before, _)) => before,
+        None => piece,
+    };
+    let piece = piece.trim_matches(is_sign_but_name);
+    let is_name = is_name(piece, line);
+    let is_common = |word: &str| !is_name && language.is_common(word);
+    let folded = fold(piece);
+    let word = if is_name || is_common(&folded) {
+        &folded
+    } else {
+        language.without_past(&folded)
+    };
+    let parts: Vec<&str> = word
+        .split(is_sign)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.iter().any(|part| part.contains(is_unspaced)) {
+        return parts.into_iter().flat_map(pairs).collect();
+    }
+    // A name such as "pool.ts" counts as a whole, and so do its parts. But "est-ce"
+    // is two words that say nothing.
+    let says_nothing = language.joins && parts.iter().all(|part| is_common(part));
+    let whole = (!says_nothing).then_some(word);
+    let words = whole.into_iter().chain(parts);
+    let words = words.filter(|word| word.chars().nth(1).is_some() && !is_common(word));
+    words.map(str::to_owned).collect()
+}
+
+/// Cuts up text in a script without spaces, where nothing shows the words. Two
+/// letters each are close enough to them. What is in another script is a word.
+fn pairs(text: &str) -> Vec<String> {
+    let letters: Vec<char> = text.chars().collect();
+    let runs = letters.chunk_by(|&a, &b| is_unspaced(a) == is_unspaced(b));
+    let words = runs.flat_map(|run| {
+        let size = if is_unspaced(run[0]) {
+            run.len().min(2)
         } else {
-            (word, false)
+            run.len()
+        };
+        run.windows(size).map(|letters| letters.iter().collect())
+    });
+    words.collect()
+}
+
+impl Term {
+    fn new(word: String, language: &'static Language) -> Self {
+        let length = word.chars().count();
+        let has_forms =
+            (5..=LONGEST_WORD).contains(&length) && word.chars().all(char::is_alphabetic);
+        let (root, lost) = if has_forms {
+            language.root(&word)
+        } else {
+            (word.as_str(), None)
         };
         let kept = if has_forms {
             (length * 3).div_ceil(5).max(4)
@@ -165,10 +209,11 @@ impl Term {
             length
         };
         Self {
-            word: word.to_owned(),
             root: root.to_owned(),
-            is_open,
+            lost,
             beginning: word.chars().take(kept).collect(),
+            word,
+            language,
         }
     }
 
@@ -182,7 +227,11 @@ impl Term {
     }
 
     /// Says how much the word at the start of a folded text is like this one, from 0 to 1.
-    fn likeness(&self, text: &str, language: &Language) -> f64 {
+    fn likeness(&self, text: &str) -> f64 {
+        if self.word.starts_with(is_unspaced) {
+            // Nothing shows where the word that is there ends.
+            return 1.0;
+        }
         let end = text.find(|c: char| !c.is_alphanumeric());
         let there = &text[..end.unwrap_or(text.len())];
         let likeness = if text.starts_with(&self.word) {
@@ -196,7 +245,7 @@ impl Term {
             0.0
         };
         let ending = there.strip_prefix(self.root.as_str());
-        if ending.is_some_and(|ending| self.can_end_in(ending, language)) {
+        if ending.is_some_and(|ending| self.can_end_in(ending)) {
             likeness.max(OTHER_ENDING)
         } else {
             likeness
@@ -204,11 +253,16 @@ impl Term {
     }
 
     /// Tells whether the root and this are a form of the word.
-    fn can_end_in(&self, ending: &str, language: &Language) -> bool {
-        let is_ending = |ending: &str| ending.is_empty() || language.is_ending(ending);
-        let mut after_a_letter = ending.chars();
-        after_a_letter.next();
-        is_ending(ending) || self.is_open && is_ending(after_a_letter.as_str())
+    fn can_end_in(&self, ending: &str) -> bool {
+        let is_ending = |ending: &str| ending.is_empty() || self.language.is_ending(ending);
+        let Some(lost) = self.lost else {
+            return is_ending(ending);
+        };
+        let mut rest = ending.chars();
+        let is_there = rest.next().is_some_and(|letter| is_form_of(letter, lost));
+        // "Debugging" has one letter more than "debug".
+        let is_double = self.root.ends_with(lost);
+        is_there && is_ending(rest.as_str()) || is_double && is_ending(ending)
     }
 }
 
@@ -291,19 +345,49 @@ mod tests {
             words("error in pool.ts:88"),
             ["error", "pool.ts:88", "pool", "ts", "88"]
         );
-        assert_eq!(
-            words("Was haben wir zum Warenkorb beschlossen?"),
-            ["warenkorb"]
-        );
-        assert_eq!(words("qu'est-ce qu'on a dit de l'équipe ?"), ["equipe"]);
-        assert_eq!(
-            words("didn't we talk about Claude's cart"),
-            ["claude", "cart"]
-        );
+        for (question, expected) in [
+            (
+                "Was haben wir zum Warenkorb beschlossen?",
+                &["warenkorb"][..],
+            ),
+            (
+                "welche Lizenz hatten wir, MIT oder Apache",
+                &["lizenz", "mit", "apache"],
+            ),
+            ("qu'est-ce qu'on a dit de l'équipe ?", &["equipe"]),
+            ("ti ricordi quell'errore?", &["errore"]),
+            ("didn't we talk about Claude's cart", &["claude", "cart"]),
+            (
+                "did we choose 'redirect' or “rewrite”?",
+                &["redirect", "rewrite"],
+            ),
+            ("why did we choose C++", &["c++"]),
+            ("What did we decide about the time-out?", &["time-out"]),
+            (
+                "stop butonunu neden kaldırmıştık",
+                &["stop", "butonunu", "kaldir"],
+            ),
+            ("hani login'i düzeltiyorduk ya", &["login", "duzelt"]),
+            ("kupon konusunu hatırlıyor musun", &["kupon", "konusunu"]),
+            ("geçen chat'te git için ne konuşmuştuk", &["git"]),
+            ("CI", &["ci"]),
+            ("cosa abbiamo deciso per la CI?", &["ci"]),
+            ("todo", &["todo"]),
+            // What Claude looks for, and below it what the user wrote
+            (
+                "what about the login redirect\ngiriş için ne karar vermiştik",
+                &["login", "redirect", "giris"],
+            ),
+            ("登录页面bug", &["登录", "录页", "页面", "bug"]),
+        ] {
+            assert_eq!(words(question), expected, "{question}");
+        }
         let nothing: [String; 0] = [];
         assert_eq!(words("let's continue where we left off"), nothing);
         assert_eq!(words("kaldığımız yerden devam edelim"), nothing);
         assert_eq!(words("?! ... a b"), nothing);
+        assert_eq!(words("geçen chat'te ne konuşmuştuk"), nothing);
+        assert_eq!(words("what were we working on last time?"), nothing);
     }
 
     #[test]
@@ -321,9 +405,9 @@ mod tests {
 
     #[test]
     fn other_forms_of_a_word_count_for_less() {
-        let turkish = Language::of("ne", "ne");
-        let english = Language::of("the", "the");
-        let like = |asked: &str, text: &str| Term::new(asked, english).likeness(text, english);
+        let like = |asked: &str, text: &str| {
+            Term::new(asked.to_owned(), Language::english()).likeness(text)
+        };
         let is = |likeness: f64, expected: f64| (likeness - expected).abs() < 1e-9;
         assert!(is(like("coupon", "coupon in the cart"), 1.0));
         assert!(is(like("coupon", "coupons"), 1.0 - LONGER / 7.0));
@@ -331,7 +415,11 @@ mod tests {
         assert!(is(like("pool.ts:88", "pool.ts:88 fails"), 1.0));
         assert!(is(like("debugging", "debug"), OTHER_ENDING));
         assert!(is(like("redirects", "redirected"), OTHER_ENDING));
+        assert!(is(like("images", "image"), OTHER_ENDING));
+        assert!(is(like("change", "changing"), OTHER_ENDING));
+        assert!(like("change", "chance") < OTHER_ENDING);
         assert!(is(like("login", "log"), 0.0));
+        assert!(is(like("登录", "登录页面"), 1.0));
         for (asked, there) in [
             ("oturumlarini", "oturum"),
             ("oturumlarini", "oturumdaki"),
@@ -339,7 +427,8 @@ mod tests {
             ("kitabini", "kitap"),
             ("kitabini", "kitaplari"),
         ] {
-            let likeness = Term::new(asked, turkish).likeness(there, turkish);
+            let turkish = Language::of("nerede").unwrap();
+            let likeness = Term::new(asked.to_owned(), turkish).likeness(there);
             assert!(is(likeness, OTHER_ENDING), "{asked} {there}");
         }
         assert!(is(like("planning", "planner"), BEGINNING));
