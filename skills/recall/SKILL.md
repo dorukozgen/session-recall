@@ -1,28 +1,37 @@
 ---
 name: recall
-description: Search and read the user's past Claude Code sessions on this machine. Use when the user points to earlier work that is not in this conversation, in any language ("we talked about this", "in the other session", "do you remember", "geçen konuşmuştuk"), asks what was decided, tried or done before, or wants to pick up where another session stopped.
+description: Search and read the user's past Claude Code sessions on this machine. Use when the user points to earlier work that is not in this conversation, in any language ("we talked about this", "in the other session", "do you remember", "geçen konuşmuştuk"), asks what was decided, tried or done before, which files were changed last or why, which sessions there are, or wants to pick up where another session stopped.
 argument-hint: [what to look for]
-allowed-tools: Bash(session-recall search *) Bash(session-recall read *)
+allowed-tools: Bash(session-recall search *) Bash(session-recall read *) Bash(session-recall list) Bash(session-recall list *) Bash(session-recall files) Bash(session-recall files *)
 ---
 
 # Recall past sessions
 
 Find what was said in an earlier session with the `session-recall` command, then answer from it.
 
-## 1. Search
+## 1. Pick the command that fits the question
 
-```bash
-session-recall search redirect rule --project shop --since 30d
-```
+| Question | Command |
+|---|---|
+| What was said, decided or tried? | `session-recall search redirect rule --project shop` |
+| Which files did we change, and what for? | `session-recall files --project shop` |
+| When was this file changed, and why? | `session-recall files --path cart.rs` |
+| Which sessions are there? Which one is called ...? | `session-recall list`, `session-recall list checkout work` |
+| What happened in this session? | `session-recall read 7c1e09ab` |
+
+All of them take `--project <part of the path>` (`.` is the current folder), `--since 7d` and `--until 2026-12-31`, except `read`. The running session is left out.
+
+For `search`:
 
 - Use one to three distinctive words. A message has to contain all of them.
 - Case and accents are ignored, and a word also matches longer words it begins (`plan` finds `planned`).
 - The user and Claude may have used other words, or another language. Try synonyms before giving up.
-- Narrow with `--project <part of the path>` (`.` is the current folder), `--since 7d`, `--until 2026-12-31` or `--from user`.
+- `--from user` or `--from claude` keeps one side of the conversation.
 - Only the conversation is searched. Add `--tools` to look for commands, file contents and error messages, and `--summaries` for what was written when a session was compacted.
-- The running session is left out.
 
-The first run builds the program, which can take a minute or two.
+`files` groups changes by the request they were made for, newest first. It covers edits, shell commands and subagents, but not what the user changed by hand, and it shows what was done then: check git or the files for what is there now.
+
+The first run gets the program ready, which can take a minute or two.
 
 ## 2. Read around the best matches
 
@@ -30,7 +39,7 @@ The first run builds the program, which can take a minute or two.
 session-recall read 7c1e09ab:5d20f3aa --after 20
 ```
 
-An excerpt is not enough to answer from. Read the conversation around it, and follow the `earlier` and `later` lines while they add something. A session id alone shows how that session ended.
+A list of files can answer a question by itself. An excerpt cannot: read the conversation around it, and follow the `earlier` and `later` lines while they add something. A session id alone shows how that session ended.
 
 ## 3. Answer
 
