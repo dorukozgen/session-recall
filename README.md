@@ -52,7 +52,7 @@ cargo install --git https://github.com/dorukozgen/session-recall
 
 ```console
 $ session-recall search redirect rule --project shop
-2 matches in 1 session (135 sessions, 2.9 GB, 0.6 s)
+2 matches in 1 session (135 sessions, 2.9 GB, 0.9 s)
 
 ~/code/shop  "Domain setup"
   2026-11-14 18:42  claude  7c1e09ab:5d20f3aa
@@ -108,13 +108,23 @@ Changes are grouped by the request they were made for. Edits, shell commands and
 
 ## Speed
 
-Searching 135 sessions (2.9 GB) takes 0.6 seconds on a laptop with an Intel Core Ultra 5 125U, with the files already in the system's cache. There is no index to build or keep up to date. [How it works](docs/design.md) explains why.
+On a laptop with an Intel Core Ultra 5 125U and a real history of 140 sessions (3 GB):
+
+| | |
+|---|---:|
+| Search every conversation | 0.9 s |
+| The same, with tool output | 1.1 s |
+| List the sessions | 0.03 s |
+| Show how a session ended | 0.02 s |
+
+There is no index to build or keep up to date. [Benchmarks](docs/benchmarks.md) has more numbers, a comparison with the session tools of the Claude desktop app, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
 ## Develop
 
 ```bash
 cargo test
 cargo clippy --all-targets -- -D warnings
+cargo bench
 claude --plugin-dir .
 ```
 

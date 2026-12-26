@@ -4,13 +4,13 @@
 
 Claude Code writes each session to `~/.claude/projects/<project>/<session>.jsonl`. A new session does not read them. Plain text search over the files is of little use: a line can be a megabyte of JSON, and most of it is tool output.
 
-In a sample of 40 sessions, only about 2% of the content was written by the user or Claude. The rest was file contents, command output and bookkeeping. So the work is less in searching fast than in searching the right 2%.
+In a real history of 3 GB, less than 1% was written by the user or Claude. The rest was file contents, command output, pictures and bookkeeping. So the work is less in searching fast than in searching the right 1%.
 
 ## Decisions
 
 **A skill and a command, no MCP server.** The skill's description is all that stays in Claude's context. The command also works in a terminal.
 
-**No index.** Reading everything takes well under a second, so an index would add state that can go stale and save nothing you would notice. This is worth another look if histories grow about ten times.
+**No index.** Reading everything takes about a second for a history of 3 GB ([benchmarks](benchmarks.md)), so an index would add state that can go stale and save little. This is worth another look if histories grow about ten times.
 
 **No setup.** The repository has no binaries, because every install would then download those of all platforms and versions. On first use `bin/session-recall` downloads the one for this computer from the release, and only runs it when it matches `checksums.txt` and reports the right version. In every other case it builds the program from the locked dependencies. The result is kept in the user's cache folder, once per version.
 
