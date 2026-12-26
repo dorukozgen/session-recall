@@ -143,6 +143,7 @@ Run `/plugin configure session-recall@dorukozgen` and set "Recall automatically"
 ## Good to know
 
 - Messages are recognised as pointing to earlier work in English and Turkish, and in clear cases in German, French, Spanish, Portuguese and Italian. In other languages Claude opens the skill.
+- What is looked for is found in any language. For these seven the plugin also knows which words say nothing about a topic, and which endings make another form of the same word.
 - When you clearly speak of an earlier conversation and nothing fits well, Claude gets what comes closest and is told that it may not be what you mean.
 - Nothing is added when your message only might point back and little fits, when all that fits are words that are everywhere ("did we commit?"), when the message is long, or when Claude has said something about it since the current conversation began or was last compacted.
 - In auto mode Claude Code checks every command before it runs, which takes 0.5 to 1.6 seconds each time. That does not apply to what the plugin adds by itself. If Claude often looks further, you can allow the command for good with the permission rule `Bash(session-recall *)`. All it can do is read your sessions.
@@ -163,7 +164,7 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 | List the sessions | 0.04 s | 0.05 s |
 | Show how the largest session ended | 0.03 s | 0.07 s |
 
-This was measured with version 0.3.0. Version 0.4.0 finds what a question means more often: the right exchange was shown for 92 of 100 questions (before: 70), and for 81 of 100 it was in front of Claude before it started (before: 37).
+This was measured with version 0.3.0. Version 0.4.0 finds what a question means more often: the right exchange was shown for 92 of 100 questions (before: 70), and for 80 of 100 it was in front of Claude before it started (before: 37). Of twelve such questions Claude answered ten correctly with the plugin, and one without it.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 

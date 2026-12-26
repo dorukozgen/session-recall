@@ -9,21 +9,37 @@ Before a question can be answered, the right place has to be found, and that is 
 | 84 questions | 0.3.0 | 0.4.0 |
 |---|---:|---:|
 | The right exchange is shown | 70% | **92%** |
-| It is among the first three | 57% | **68%** |
+| It is among the first three | 57% | **69%** |
 | It is the first | 29% | **39%** |
 | The right session is shown | 85% | **96%** |
-| The right exchange is in front of Claude before it starts | 37% | **81%** |
+| The right exchange is in front of Claude before it starts | 37% | **80%** |
 
-These questions were written when the program was finished, and nothing was changed after that. Another 158 were used to choose its rules, 80 of them at first and the rest to check. They were harder: with 0.3.0 the right exchange was shown for 50% of them and was in front of Claude for 15%, with 0.4.0 it was 73% and 65%.
+These questions were written after the rules had been chosen, and nothing was changed because of them. Another 158 were used to choose the rules, 80 of them at first and the rest to check. They were harder: with 0.3.0 the right exchange was shown for 50% of them and was in front of Claude for 15%, with 0.4.0 it was 73% and 65%.
 
-It is also shown more often when a question is made of words from the message it is about, 120 of each kind, picked at random:
+The real Claude (Sonnet) was then asked twelve of the 84, those with an answer that can be checked, once in a session of its own with the plugin and once without:
 
-| Four words | 0.3.0 | 0.4.0 |
+| 12 questions | Claude Code alone | With session-recall 0.4.0 |
 |---|---:|---:|
-| as they are in the message | 96% | 98% |
-| without their endings | 96% | 98% |
-| two from the request and two from the answer | 74% | **89%** |
-| two of them with other endings | 83% | **92%** |
+| Right answers | 1 | **10** |
+| Time in total | 205 s | **166 s** |
+| Steps, mean | 1.8 | 0.9 |
+
+Alone, Claude mostly said that it does not know, and once it found the wrong thing. With the plugin it went wrong twice, both times by answering from another conversation about the same subject.
+
+A question made of words from the message it is about finds it more often as well. Four words each, from messages picked at random, with a question around them. The numbers say how often the right message was the first one, and how often it was shown at all:
+
+| | 0.3.0 | | 0.4.0 | |
+|---|---:|---:|---:|---:|
+| **Messages in any language**, mostly Turkish, 120 of each kind | first | shown | first | shown |
+| words as they are in the message | 85% | 96% | **92%** | 98% |
+| without their endings | 74% | 96% | **85%** | 97% |
+| two from the request and two from the answer | 38% | 74% | **63%** | **88%** |
+| two of them with other endings | 70% | 83% | **74%** | **90%** |
+| **English messages**, 100 of each kind | | | | |
+| words as they are in the message | 89% | 97% | 92% | 97% |
+| without their endings | 91% | 100% | **98%** | 99% |
+| two from the request and two from the answer | 60% | 90% | **85%** | 92% |
+| two of them with other endings | 80% | 95% | **88%** | 97% |
 
 ## Answering a question
 
@@ -170,6 +186,7 @@ These times are with the files in the system's cache. With none of them there, a
 
 - It was measured by the author of session-recall, on one computer and with one person's history.
 - The questions for finding something were written by Claude, who had the exchange in front of it. People remember less, and mix things up.
+- Only Turkish and English were tried on real sessions. For German, French, Spanish, Portuguese and Italian there are only small tests.
 - There are only five questions that were answered in full, and all of them clearly point to earlier work. When a message does not, Claude has to open the skill first, which takes it 2 to 3 seconds more.
 - The time of an answer depends on how busy Anthropic's servers are. The runs with and without the plugin took turns, so that this affects both, but three runs of a question are few.
 - Claude Code's tools do things this program cannot, such as showing which sessions are running and sending them a message.

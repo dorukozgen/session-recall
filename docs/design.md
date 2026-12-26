@@ -58,13 +58,15 @@ Messages typed while Claude was working are stored differently, as attachments. 
 
 `search` needs every word. A question has words nobody used back then, and says little about which of many similar conversations is meant. So `recall` works differently. It looks for the exchange that is meant, a request with everything Claude answered to it, and shows several, because Claude sees from a few lines which one it is.
 
-1. Common words are dropped, and so are those that only point to the past, like "decide" or "remember". When nothing is left, the question is about the last session of the project.
+1. Common words are dropped, and so are those that only point to the past, like "decide" or "remember". Which ones these are depends on the language, and the words themselves tell which one that is. When nothing is left, the question is about the last session of the project.
 2. Each word is weighed by how rare it is in the history. A word nobody ever used weighs most, so a question about something that never came up fits nothing.
-3. Endings are taken off, because in Turkish hardly any word comes without one: "oturumlarını" finds "oturum" and "oturumdaki". The same word with another ending counts for a little less, and one that only begins the same for much less.
+3. Endings are taken off, but only those of the language the question is in. In Turkish hardly any word comes without one, so "oturumlarını" has to find "oturum" and "oturumdaki". In English "-in" is no ending, so "login" does not find "log". The same word with another ending counts for a little less, and one that only begins the same for much less.
 4. A message fits as well as the weight that is found within 400 bytes of it, and a little for what is elsewhere in it. What an answer lacks counts as well when it is in its request, because a question often has words from both.
 5. Long messages have many words by chance, so they count for less. Messages from a session with a fitting name, from the same project and from recent days count for more.
 6. The ten best exchanges are shown, each with its request. They share a fixed amount of room: when one is far ahead it gets nearly all of it, with what came of it: the last answer to the request, and what the user said to that. Most of what Claude says on the way is about what it does next, and passed over.
 7. If the question names a session, the way it ended is shown as well, and if it is about files, those that were changed.
+
+English, Turkish, German, French, Spanish, Portuguese and Italian are known this way (`src/language.rs`). Any other language works as well, only less precisely: words that are in every message count for little anyway, and the beginning of a long word is enough to notice most of its forms.
 
 The numbers behind this were chosen by how often the right exchange came up for questions like the ones people ask, and then checked with questions that had no part in it. [Benchmarks](benchmarks.md#finding-what-is-meant) has the results. Some ideas made no difference there and were left out: a dictionary of Turkish and English words for the same thing, what the exchanges before and after hold, and counting rare words for even more.
 
