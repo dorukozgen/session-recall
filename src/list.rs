@@ -154,7 +154,8 @@ fn summarize_latest(
             break;
         }
     }
-    // Whether anything happened in the earlier ones is not worth finding out.
+    // Of the others only the files are counted. Whether anything happened in
+    // them is not worth finding out.
     let total = summaries.len() + rest.len();
     (summaries, total)
 }
@@ -251,13 +252,12 @@ fn summarize<'a>(session: &'a Session, buffer: &mut Vec<u8>) -> io::Result<Optio
 
 /// More of a text than is shown. All of it can be a whole document.
 fn beginning(text: &str) -> &str {
-    let Some((end, _)) = text.char_indices().nth(10 * TITLE_LENGTH) else {
+    let Some((enough, _)) = text.char_indices().nth(10 * TITLE_LENGTH) else {
         return text;
     };
-    // Not in the middle of something: half a credential does not look like one.
-    // These are what one can end with, also in JSON without any spaces.
-    let ends = |c: char| c.is_whitespace() || "\"',;<>()".contains(c);
-    &text[..text[..end].rfind(ends).unwrap_or(end)]
+    // Up to where a word ends: half a credential does not look like one.
+    let rest = text[enough..].find(char::is_whitespace);
+    rest.map_or(text, |rest| &text[..enough + rest])
 }
 
 /// What the end of a session tells about it.
@@ -289,12 +289,7 @@ fn look_at_end(file: &File, length: u64, buffer: &mut Vec<u8>) -> io::Result<End
             memchr(b'\n', text).map_or(text.len(), |at| at + 1)
         };
         let lines = &text[whole..];
-        for line in lines.rsplit(|&byte| byte == b'\n') {
-            if found.last.is_some() && found.is_answered.is_some() {
-                break;
-            }
-            found.update(line);
-        }
+        found.look_through(lines);
         names.look_through(lines);
         let is_far = length - start >= FAR;
         let is_known = found.is_answered.is_some() && names.are_settled;
@@ -310,15 +305,50 @@ fn look_at_end(file: &File, length: u64, buffer: &mut Vec<u8>) -> io::Result<End
 }
 
 impl End {
-    /// Takes over what a line says that comes before all the others so far.
-    fn update(&mut self, line: &[u8]) {
-        let Some(activity) = parse_activity(line) else {
-            return;
-        };
-        self.is_answered = self.is_answered.or(activity.is_answered);
-        if self.last.is_none() {
-            self.last = activity.time.parse().ok();
-            self.cwd = activity.cwd;
+    /// Looks through lines that come before all the others so far, from the last
+    /// one on, until it is known what happened and whether Claude was done.
+    fn look_through(&mut self, mut lines: &[u8]) {
+        while (self.last.is_none() || self.is_answered.is_none()) && !lines.is_empty() {
+            let all = lines.strip_suffix(b"\n").unwrap_or(lines);
+            let start = memrchr(b'\n', all).map_or(0, |at| at + 1);
+            let line = &all[start..];
+            lines = &lines[..start];
+            let Some(activity) = parse_activity(line, self.is_answered.is_none()) else {
+                continue;
+            };
+            self.is_answered = self.is_answered.or(activity.is_answered);
+            if self.last.is_none() {
+                self.last = activity.time.parse().ok();
+                self.cwd = activity.cwd;
+                self.look_for_later(lines, activity.time);
+            }
+        }
+    }
+
+    /// Looks for something that happened later than what is stored last. Now and
+    /// then a message is stored after others that came later.
+    fn look_for_later(&mut self, lines: &[u8], mut latest: String) {
+        const TIME: &[u8] = b"\"timestamp\":\"";
+        // To the second, like "2026-12-01T10:00:00". These can be compared as text.
+        const LENGTH: usize = 19;
+        let mut done = 0;
+        for at in memmem::find_iter(lines, TIME) {
+            let time = lines[at + TIME.len()..].get(..LENGTH);
+            let is_later = time > latest.as_bytes().get(..LENGTH);
+            // Hardly a line is, and only those are read. What a tool printed can
+            // have times as well, so one line can have many.
+            if !is_later || at < done {
+                continue;
+            }
+            let start = memrchr(b'\n', &lines[..at]).map_or(0, |at| at + 1);
+            done = memchr(b'\n', &lines[at..]).map_or(lines.len(), |length| at + length);
+            if let Some(activity) = parse_activity(&lines[start..done], false)
+                && let Ok(time) = activity.time.parse()
+                && Some(time) > self.last
+            {
+                self.last = Some(time);
+                latest = activity.time;
+            }
         }
     }
 }
@@ -411,7 +441,9 @@ fn look_at_start(file: &File, length: u64, buffer: &mut Vec<u8>) -> io::Result<S
             }
             match parse_line(line, Include::default()) {
                 Some(Entry::Title { text, is_custom }) => found.title.update(text, is_custom),
-                Some(Entry::Message(message)) if message.speaker == Speaker::User => {
+                Some(Entry::Message(message))
+                    if message.speaker == Speaker::User && found.request.is_empty() =>
+                {
                     found.request = message.text;
                 }
                 _ => {}

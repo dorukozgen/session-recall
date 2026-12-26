@@ -119,7 +119,8 @@ const ASSIGNED: [&str; 12] = [
 fn replace<'t>(
     text: Cow<'t, str>,
     is_possible: bool,
-    pattern: &Regex,
+    // Not the pattern itself: to pass that on it would have to be made ready.
+    pattern: &LazyLock<Regex>,
     by: impl Replacer,
 ) -> Cow<'t, str> {
     if !is_possible {

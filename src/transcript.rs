@@ -248,19 +248,21 @@ pub(crate) struct Activity {
     pub time: String,
     pub cwd: Option<String>,
     /// Whether Claude had completed its answer with this. Unknown for what is
-    /// neither asked nor answered, such as `/exit`.
+    /// neither asked nor answered, such as `/exit`, and when it was not wanted.
     pub is_answered: Option<bool>,
 }
 
 /// Reads when something was said or a tool was at work, but not what it was.
-pub(crate) fn parse_activity(line: &[u8]) -> Option<Activity> {
+/// Whether it is an answer takes the most time, so it is only found out when
+/// it is wanted.
+pub(crate) fn parse_activity(line: &[u8], wants_answered: bool) -> Option<Activity> {
     let row: Row<'_> = sonic_rs::from_slice(line).ok()?;
     let is_talk = matches!(row.kind.as_ref(), "user" | "assistant");
     if !is_talk || row.is_meta == Some(true) || row.is_sidechain == Some(true) {
         return None;
     }
     Some(Activity {
-        is_answered: is_answered(&row),
+        is_answered: wants_answered.then(|| is_answered(&row)).flatten(),
         time: row.timestamp?,
         cwd: row.cwd,
     })

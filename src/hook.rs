@@ -270,7 +270,7 @@ fn list_sessions(event: &Event, message: &str, why: &str) -> Option<String> {
         of = if found.is_some() {
             " of this project"
         } else {
-            " (there is no other one of this project)"
+            " (none of this project was found)"
         };
     }
     let (lines, total) = found.unwrap_or_else(|| latest_sessions(sessions, LISTED, |_, _| true));
@@ -314,8 +314,10 @@ fn of_project(event: &Event, sessions: &[&Session]) -> Option<(String, usize)> {
         below(session).is_some_and(|rest| rest.is_empty() || rest.starts_with(WORKTREES))
             || matches!((root, cwd), (Some(root), Some(cwd)) if Path::new(cwd).starts_with(root))
     };
-    let (lines, total) = latest_sessions(sessions, LISTED, is_here);
-    (!lines.is_empty()).then_some((lines, total))
+    // All of them are looked at, because only that tells which belong here.
+    let (all, total) = latest_sessions(sessions, usize::MAX, is_here);
+    let lines: String = all.split_inclusive('\n').take(LISTED).collect();
+    (total > 0).then_some((lines, total))
 }
 
 /// Says what the excerpts are, with a `note` on how well they fit. These are

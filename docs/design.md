@@ -89,9 +89,12 @@ The numbers behind this were chosen by how often the right exchange came up for 
 
 1. The files are sorted by when they were written last. Nothing can have happened in a session after that, so the ones that were active last are among the first of them, and the others are not opened.
 2. The last 64 KB of a file mostly have both the last message and the name, because Claude Code writes the name again and again. Of 142 real sessions, 24 had the last message further back, before something long that Claude Code adds after an answer. The name can be megabytes back in or after a long turn. So the search goes on from there, in steps of 256 KB and up to 16 MB, and only a line that was cut is read again.
-3. The name that the user chose counts more than a generated one, and Claude Code writes them one right after the other.
-4. A session without a name is shown with its first request, from the start of the file.
-5. That is cleaned of credentials like everything else. Getting the patterns for this ready takes longer than all the rest, so each is only used where the text has something that it could match.
+3. Now and then a message is stored after others that came later, one in 350 in a real history. So the latest time in the part with the last message counts. The times are compared without reading the lines they are in.
+4. The name that the user chose counts more than a generated one, and Claude Code writes them one right after the other.
+5. A session without a name is shown with its first request, from the start of the file.
+6. That is cleaned of credentials like everything else. Getting the patterns for this ready takes longer than all the rest, so each is only used where the text has something that it could match.
+
+How many sessions there are is how many files there are. That nothing happened in one is only noticed when it is looked at.
 
 What the last message is also tells whether Claude was done: after an answer it was, and after a request, a tool or an error it was not.
 

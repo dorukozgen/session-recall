@@ -811,6 +811,40 @@ fn list_takes_no_longer_for_a_line_full_of_what_looks_like_names() {
 }
 
 #[test]
+fn list_shows_the_first_request_and_the_latest_time() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let say = |kind: &str, minute: usize, text: &str| {
+        let time = format!("2026-12-01T10:{minute:02}:00.000Z");
+        message(kind, &format!("a{minute}"), &time, "/work/shop", text)
+    };
+    // The second request ends like the line of a name. What is stored last was said before.
+    let lines = [
+        say("user", 1, "build the app"),
+        say("user", 2, "fix page-title"),
+        say("assistant", 9, "done"),
+        say("user", 3, "and this"),
+        // Only the time of a line itself counts, and only when something was said.
+        tool_result(
+            "a5",
+            "2026-12-01T10:05:00.000Z",
+            r#"{\"timestamp\":\"2027-01-01T00:00:00Z\"}"#,
+        ),
+        r#"{"type":"system","timestamp":"2026-12-01T10:30:00.000Z"}"#.to_owned(),
+        line(
+            4,
+            "user",
+            "",
+            r#"{"content":[{"type":"tool_result","content":[{"timestamp":"2027-01-01T00:00:00.000Z"}]}]}"#,
+        ),
+        say("user", 4, "and that"),
+    ];
+    home.write("-work-shop", ALPHA, &lines);
+    let out = home.run(&["list"]);
+    assert!(out.contains("2026-12-01 10:09"), "{out}");
+    assert!(out.contains("/work/shop  build the app"), "{out}");
+}
+
+#[test]
 fn list_counts_what_it_shows() {
     let home = Home::new();
     home.write(
@@ -861,6 +895,25 @@ fn a_first_request_is_masked_wherever_it_is_cut() {
         assert!(
             out.contains("/work/shop") && !out.contains("sk-a1"),
             "{blank}: {out}"
+        );
+    }
+    // The password of an address is only known by the "@" that comes after it.
+    for blank in 750..800 {
+        let home = Home(tempfile::tempdir().unwrap());
+        let blank = "\\u0007".repeat(blank);
+        let text = format!("{blank}https://user:hunter2hunter2@example.test/ and more");
+        let lines = [message(
+            "user",
+            "a1",
+            "2026-12-01T10:00:00.000Z",
+            "/work/shop",
+            &text,
+        )];
+        home.write("-work-shop", ALPHA, &lines);
+        let out = home.run(&["list"]);
+        assert!(
+            out.contains("https://user:[redacted]@example.test/"),
+            "{out}"
         );
     }
     // Without any white space, as in JSON. The first key leaves little of itself.
@@ -1336,6 +1389,13 @@ fn the_hook_lists_the_sessions_for_a_message_that_asks_for_them() {
             "{cwd}: {out}"
         );
     }
+
+    // From outside of the project it is not known what is below it.
+    let out = home.hook(&event("/tmp"));
+    assert!(
+        out.contains("2 of 2 sessions of this project") && !out.contains(&below),
+        "{out}"
+    );
 
     // The same when the skill is opened for it, by whoever.
     let out = home.hook(r#"{"hook_event_name":"UserPromptExpansion","session_id":"new","cwd":"/work/shop","command_name":"session-recall:recall","command_args":"list my sessions"}"#);
