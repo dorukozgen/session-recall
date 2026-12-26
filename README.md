@@ -110,14 +110,14 @@ Changes are grouped by the request they were made for. Edits, shell commands and
 
 On a laptop with an Intel Core Ultra 5 125U and a real history of 140 sessions (3 GB):
 
-| | |
-|---|---:|
-| Search every conversation | 0.9 s |
-| The same, with tool output | 1.1 s |
-| List the sessions | 0.03 s |
-| Show how a session ended | 0.02 s |
+| | Claude Code's own session tools | session-recall |
+|---|---:|---:|
+| Search every session, tool output included | 4.8 s | **0.5 s** |
+| List the sessions | 0.03 s | 0.06 s |
+| Show how the largest session ended | 0.03 s | 0.05 s |
+| Show which files were changed | not available | 0.4 s |
 
-There is no index to build or keep up to date. [Benchmarks](docs/benchmarks.md) has more numbers, a comparison with the session tools of the Claude desktop app, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
+In four comparisons on the same day, the search was 3 to 10 times as fast. There is no index to build or keep up to date. [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
 ## Develop
 
