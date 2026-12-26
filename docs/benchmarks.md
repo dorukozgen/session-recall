@@ -187,7 +187,7 @@ These times are with the files in the system's cache. With none of them there, a
 - It was measured by the author of session-recall, on one computer and with one person's history.
 - The questions for finding something were written by Claude, who had the exchange in front of it. People remember less, and mix things up.
 - Only Turkish and English were tried on real sessions. For German, French, Spanish, Portuguese and Italian there are only small tests.
-- There are only five questions that were answered in full, and all of them clearly point to earlier work. When a message does not, Claude has to open the skill first, which takes it 2 to 3 seconds more.
+- Claude answered only seventeen questions in full, twelve of them once, and nearly all clearly point to earlier work. When a message does not, Claude has to open the skill first, which takes it 2 to 3 seconds more.
 - The time of an answer depends on how busy Anthropic's servers are. The runs with and without the plugin took turns, so that this affects both, but three runs of a question are few.
 - Claude Code's tools do things this program cannot, such as showing which sessions are running and sending them a message.
 - ARM, macOS and Windows have not been measured.
