@@ -51,15 +51,7 @@ impl Query {
     /// Tells whether a line of JSON is worth parsing. Says no only when it cannot match.
     pub(crate) fn may_match(&self, line: &[u8]) -> bool {
         may_hold(line, |folded| {
-            let is_there = |word: &String| memmem::find(folded, word.as_bytes()).is_some();
-            // JSON writes the first two differently, and can do so with a slash.
-            let is_changed = |word: &String| {
-                word.contains(['"', '\\'])
-                    || (word.contains('/') && memmem::find(folded, br"\/").is_some())
-            };
-            self.words
-                .iter()
-                .all(|word| is_changed(word) || is_there(word))
+            self.words.iter().all(|word| can_hold(folded, word))
         })
     }
 
@@ -129,6 +121,16 @@ pub(crate) fn word_starts<'a>(text: &'a str, word: &'a str) -> impl Iterator<Ite
             .next_back()
             .is_some_and(char::is_alphanumeric)
     })
+}
+
+/// Tells whether a folded line of JSON can hold a word in one of its strings.
+///
+/// JSON always writes a quotation mark or a backslash differently, and can do
+/// so with a slash.
+pub(crate) fn can_hold(folded: &[u8], word: &str) -> bool {
+    word.contains(['"', '\\'])
+        || memmem::find(folded, word.as_bytes()).is_some()
+        || word.contains('/') && memmem::find(folded, br"\/").is_some()
 }
 
 /// Tells whether a line of JSON is worth parsing to look for words in its strings.

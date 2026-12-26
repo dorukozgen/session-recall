@@ -7,9 +7,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use memchr::memmem;
-
-use crate::query::{fold, word_starts};
+use crate::query::{can_hold, fold, word_starts};
 
 /// What a word counts for when only its beginning is there: "planned" for "planning".
 const PARTIAL: f64 = 0.6;
@@ -72,10 +70,9 @@ impl Topic {
         (!terms.is_empty()).then_some(Self { terms })
     }
 
-    /// Tells whether any word of the topic is somewhere in a folded text.
-    pub(crate) fn is_touched(&self, folded: &[u8]) -> bool {
-        let mut stems = self.terms.iter().map(|term| term.stem.as_bytes());
-        stems.any(|stem| memmem::find(folded, stem).is_some())
+    /// Tells whether a folded line of JSON can hold any word of the topic.
+    pub(crate) fn may_be_in(&self, folded: &[u8]) -> bool {
+        self.terms.iter().any(|term| can_hold(folded, &term.stem))
     }
 
     /// Finds where the words are, in the order of the folded text.
@@ -259,6 +256,19 @@ mod tests {
         assert_eq!(words("let's continue where we left off"), nothing);
         assert_eq!(words("kaldığımız yerden devam edelim"), nothing);
         assert_eq!(words("?! ... a b"), nothing);
+    }
+
+    #[test]
+    fn words_that_json_writes_differently_are_not_ruled_out() {
+        let is_ruled_out = |question: &str, text: &str| {
+            let line = sonic_rs::to_string(&[text]).unwrap();
+            !Topic::of(question)
+                .unwrap()
+                .may_be_in(fold(&line).as_bytes())
+        };
+        assert!(!is_ruled_out(r"C:\a", r"it is in C:\a now"));
+        assert!(!is_ruled_out(r#"x"y"#, r#"the x"y problem"#));
+        assert!(is_ruled_out("walnut", r"it is in C:\a now"));
     }
 
     #[test]

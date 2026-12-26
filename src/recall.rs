@@ -93,8 +93,14 @@ pub(crate) fn run(store: &Store, args: &RecallArgs) -> Result<String> {
         scope: &args.scope,
         shown: SHOWN,
     };
-    let found = recall(&mut Index::open(store), &question)
-        .context("the question has no words that say what it is about")?;
+    let mut index = Index::open(store);
+    let Some(found) = recall(&mut index, &question) else {
+        let latest = latest(&mut index, &question);
+        let latest = latest.context("the question has no words that say what it is about")?;
+        return Ok(format!(
+            "The question names no topic. This is the last session of this project:\n\n{latest}"
+        ));
+    };
     let bytes: u64 = sessions.iter().map(|session| session.len).sum();
     Ok(format!(
         "{}, {}, {:.2} s, the best match holds {:.0}% of the question\n\n{}",
@@ -142,7 +148,7 @@ pub(crate) fn recall(index: &mut Index<'_>, question: &Question<'_>) -> Option<R
         split_off_known(index, sessions[current], current, &mut candidates)
     });
     let missing = topic.missing(spots_of(&candidates));
-    candidates.retain(|candidate| question.scope.contains(candidate.message.time.parse().ok()));
+    candidates.retain(|candidate| is_in(question.scope, &candidate.message));
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
 
     let mut fitting: Vec<usize> = (0..sessions.len())
@@ -186,16 +192,20 @@ pub(crate) fn recall(index: &mut Index<'_>, question: &Question<'_>) -> Option<R
     })
 }
 
-/// Shows how the latest of the given sessions ended, for a question that names no topic.
-pub(crate) fn latest(index: &mut Index<'_>, sessions: &[&Session]) -> Option<String> {
-    let mut sessions = sessions.to_vec();
+/// Shows how the last session of the same project ended, for a question that names no topic.
+pub(crate) fn latest(index: &mut Index<'_>, question: &Question<'_>) -> Option<String> {
+    let is_wanted = |session: &&Session| {
+        question.here.as_ref() == Some(&session.project) && question.asked_in != Some(&session.id)
+    };
+    let sessions = question.sessions.iter().copied();
+    let mut sessions: Vec<&Session> = sessions.filter(is_wanted).collect();
     sessions.sort_by_key(|session| Reverse(session.modified));
     let mut report = Report {
         out: String::new(),
         index,
         sessions: &[],
         titles: &[Title::default()],
-        scope: &Scope::default(),
+        scope: question.scope,
     };
     // One in which Claude said nothing was opened and closed again.
     let session = sessions.into_iter().take(5).find(|session| {
@@ -231,15 +241,14 @@ fn collect(
     let (found, unreadable) = index.visit(sessions, wanted, |_, line| {
         if !may_hold_title(line) {
             total.fetch_add(1, Ordering::Relaxed);
-            if !may_hold(line, |folded| topic.is_touched(folded)) {
+            if !may_hold(line, |folded| topic.may_be_in(folded)) {
                 return None;
             }
         }
         match parse_line(line, Include::default())? {
             Entry::Title { text, is_custom } => Some(Found::Title { text, is_custom }),
             Entry::Message(mut message) => {
-                let is_touched = topic.is_touched(fold(&message.text).as_bytes());
-                if !is_touched {
+                if topic.spots(&fold(&message.text)).is_empty() {
                     return None;
                 }
                 // Cleaned before the words are looked for, so that nobody can
@@ -345,6 +354,10 @@ fn asks_for_files(question: &str) -> bool {
     stems.any(|stem| word_starts(&question, stem).next().is_some())
 }
 
+fn is_in(scope: &Scope, message: &Message) -> bool {
+    scope.contains(message.time.parse().ok())
+}
+
 /// 1 for a message of today, and half of that for each two weeks before.
 fn freshness(message: &Message, now: Timestamp) -> f64 {
     let time = message.time.parse::<Timestamp>().unwrap_or(Timestamp::MIN);
@@ -362,15 +375,14 @@ struct Report<'a, 's> {
 }
 
 impl Report<'_, '_> {
-    /// Everything the user and Claude said in a session, in the period asked for.
+    /// Everything the user and Claude said in a session.
     fn conversation(&mut self, session: &Session) -> Vec<Message> {
         let wanted = Kinds::USER.and(Kinds::CLAUDE);
         let (mut found, _) = self.index.visit(&[session], wanted, |_, line| {
-            let Entry::Message(message) = parse_line(line, Include::default())? else {
-                return None;
-            };
-            let is_wanted = self.scope.contains(message.time.parse().ok());
-            is_wanted.then_some(message)
+            match parse_line(line, Include::default())? {
+                Entry::Message(message) => Some(message),
+                Entry::Title { .. } => None,
+            }
         });
         found.pop().unwrap_or_default()
     }
@@ -386,7 +398,8 @@ impl Report<'_, '_> {
                 break;
             }
             let session = self.sessions[n];
-            let conversation = self.conversation(session);
+            let mut conversation = self.conversation(session);
+            conversation.retain(|message| is_in(self.scope, message));
             let Some(latest) = conversation.last() else {
                 continue;
             };
@@ -455,11 +468,14 @@ impl Report<'_, '_> {
                     continue;
                 };
                 if rank < CONTINUED {
-                    for next in messages.take(2) {
+                    let next = messages.filter(|message| is_in(self.scope, message));
+                    for next in next.take(2) {
                         let text = excerpt(&clean(&next.text), 0, 200);
                         let _ = writeln!(self.out, "      then {}: {text}", next.speaker.label());
                     }
                 }
+                // Looked for in all of it: what was changed in a period can have been
+                // asked for before.
                 if rank == 0 {
                     let mut before = conversation[..=position].iter().rev();
                     let asked = before.find(|message| message.speaker == Speaker::User);

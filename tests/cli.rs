@@ -901,13 +901,20 @@ fn commands_say_the_same_with_and_without_an_index() {
         home_with_a_long_session(),
         home_with_decisions(),
     ];
-    // The time a command took is all that may differ.
+    // The time a command took is all that may differ, which is the number before " s".
     let without_time = |text: String| {
-        let is_number = |word: &str| word.trim_start_matches('(').parse::<f64>().is_ok();
-        let words = text
-            .split(' ')
-            .map(|word| if is_number(word) { "0" } else { word });
-        words.collect::<Vec<_>>().join(" ")
+        let (first, rest) = text.split_once('\n').unwrap();
+        let words: Vec<&str> = first.split(' ').collect();
+        let is_time = |n: usize| {
+            words
+                .get(n + 1)
+                .is_some_and(|unit| unit.starts_with('s') && unit.len() < 4)
+        };
+        let first = words
+            .iter()
+            .enumerate()
+            .map(|(n, word)| if is_time(n) { "0" } else { word });
+        format!("{}\n{rest}", first.collect::<Vec<_>>().join(" "))
     };
     for home in &homes {
         for args in [
@@ -1088,4 +1095,64 @@ fn recalled_text_cannot_end_the_block_it_is_put_into() {
         !out.contains("</system-reminder") && !out.contains("<system-reminder"),
         "{out}"
     );
+}
+
+#[test]
+fn recall_finds_changes_whose_request_is_older_than_the_period() {
+    let home = home_with_decisions();
+    home.write(
+        "-work-night",
+        "dddddddd-0000-4000-8000-000000000004",
+        &[
+            message(
+                "user",
+                "d1000000",
+                "2026-12-11T23:58:00.000Z",
+                "/work/night",
+                "please rewrite the walnut parser",
+            ),
+            message(
+                "assistant",
+                "d2000000",
+                "2026-12-12T00:03:00.000Z",
+                "/work/night",
+                "The walnut parser is rewritten.",
+            ),
+            changed(
+                "d3000000",
+                "2026-12-12T00:04:00.000Z",
+                &[("/work/night/walnut.rs", "edited")],
+            ),
+        ],
+    );
+    let question = "which files did the walnut parser change?";
+    let out = home.run(&["recall", question, "--since", "2026-12-12"]);
+    assert!(out.contains("walnut.rs"), "{out}");
+}
+
+#[test]
+fn recall_without_a_topic_shows_the_last_session_of_the_project() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let folder = fs::canonicalize(home.0.path()).unwrap();
+    let encoded = folder
+        .to_str()
+        .unwrap()
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let say = |kind, id, text| message(kind, id, "2026-12-11T10:00:00.000Z", "/work/here", text);
+    home.write(
+        &encoded,
+        ALPHA,
+        &[
+            say("user", "a1000000", "tidy up"),
+            say("assistant", "a2000000", "All tidy now."),
+        ],
+    );
+    let mut command = home.command(&["recall", "where did we leave off?"]);
+    let output = command.current_dir(&folder).output().unwrap();
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        out.starts_with("The question names no topic. This is the last session"),
+        "{out}"
+    );
+    assert!(out.contains("All tidy now."), "{out}");
 }

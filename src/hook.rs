@@ -140,7 +140,7 @@ fn for_message(event: &Event) -> Option<String> {
         Some(found) if found.known >= 0.8 * found.fit => return None,
         Some(found) => found.text,
         // "Let's go on where we left off" names no topic, but means the last session.
-        None if is_new(&store, &event.session_id) => latest_here(&mut index, event)?,
+        None if is_new(&store, &event.session_id) => latest(&mut index, &question)?,
         None => return None,
     };
     Some(introduce(
@@ -178,7 +178,7 @@ fn for_skill(event: &Event, arguments: &str) -> Option<String> {
     let found = match recall(&mut index, &question) {
         Some(found) if found.text.is_empty() => return None,
         Some(found) => found.text,
-        None => latest_here(&mut index, event)?,
+        None => latest(&mut index, &question)?,
     };
     Some(introduce(
         "session-recall has already looked up the question",
@@ -217,17 +217,6 @@ fn is_off(option: Option<&str>) -> bool {
     option.is_some_and(|option| {
         matches!(option.to_lowercase().as_str(), "false" | "0" | "no" | "off")
     })
-}
-
-/// Shows how the last session of this project ended.
-fn latest_here(index: &mut Index<'_>, event: &Event) -> Option<String> {
-    let here = encode_project(&event.cwd);
-    let store = index.store();
-    let sessions = store.sessions.iter();
-    let sessions: Vec<&Session> = sessions
-        .filter(|session| session.project == here && session.id != event.session_id)
-        .collect();
-    latest(index, &sessions)
 }
 
 /// Whether nothing has been said in a session yet, apart from the message just sent.
