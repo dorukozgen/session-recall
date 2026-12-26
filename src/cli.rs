@@ -22,6 +22,38 @@ pub enum Command {
     Search(SearchArgs),
     /// Show the conversation around a message, or the end of a session
     Read(ReadArgs),
+    /// List sessions, the most recent first
+    List(ListArgs),
+    /// Show which files were changed, and what the user had asked for
+    Files(FilesArgs),
+}
+
+/// Which sessions and which period to look at.
+#[derive(Debug, Args)]
+pub struct Scope {
+    /// Only projects whose path contains this text ("." is the current folder)
+    #[arg(short, long)]
+    pub project: Option<String>,
+    /// Only since a date (2026-12-01) or an age (12h, 30d, 2w)
+    #[arg(long, value_parser = parse_since)]
+    pub since: Option<Timestamp>,
+    /// Only up to and including a date (2026-12-31)
+    #[arg(long, value_parser = parse_until)]
+    pub until: Option<Timestamp>,
+    /// Also look at the session this command runs in
+    #[arg(long)]
+    pub include_current: bool,
+}
+
+impl Scope {
+    /// Whether a time falls in the period. An unknown time only fits when there is no period.
+    pub(crate) fn contains(&self, time: Option<Timestamp>) -> bool {
+        self.since
+            .is_none_or(|since| time.is_some_and(|time| time >= since))
+            && self
+                .until
+                .is_none_or(|until| time.is_some_and(|time| time < until))
+    }
 }
 
 /// Arguments of `search`.
@@ -30,15 +62,9 @@ pub struct SearchArgs {
     /// Words to find. Case and accents are ignored, and a word also matches longer words it begins
     #[arg(required = true)]
     pub query: Vec<String>,
-    /// Only projects whose path contains this text ("." is the current folder)
-    #[arg(short, long)]
-    pub project: Option<String>,
-    /// Only messages since a date (2026-12-01) or an age (12h, 30d, 2w)
-    #[arg(long, value_parser = parse_since)]
-    pub since: Option<Timestamp>,
-    /// Only messages up to and including a date (2026-12-31)
-    #[arg(long, value_parser = parse_until)]
-    pub until: Option<Timestamp>,
+    /// Which sessions to search.
+    #[command(flatten)]
+    pub scope: Scope,
     /// Only messages written by one side
     #[arg(long, value_enum)]
     pub from: Option<Side>,
@@ -48,9 +74,6 @@ pub struct SearchArgs {
     /// Also search the summaries written when a session was compacted
     #[arg(long)]
     pub summaries: bool,
-    /// Also search the session this command runs in
-    #[arg(long)]
-    pub include_current: bool,
     /// Most messages to show in total
     #[arg(short, long, default_value_t = 20)]
     pub limit: usize,
@@ -74,6 +97,38 @@ pub struct ReadArgs {
     #[arg(long)]
     pub tools: bool,
     /// Show long messages in full
+    #[arg(long)]
+    pub full: bool,
+}
+
+/// Arguments of `list`.
+#[derive(Debug, Args)]
+pub struct ListArgs {
+    /// Only sessions whose title, project or first message contains these words
+    pub words: Vec<String>,
+    /// Which sessions to list.
+    #[command(flatten)]
+    pub scope: Scope,
+    /// Most sessions to show
+    #[arg(short, long, default_value_t = 20)]
+    pub limit: usize,
+}
+
+/// Arguments of `files`.
+#[derive(Debug, Args)]
+pub struct FilesArgs {
+    /// A session id, to look at that session alone
+    pub session: Option<String>,
+    /// Which sessions to look at.
+    #[command(flatten)]
+    pub scope: Scope,
+    /// Only files whose path contains this text
+    #[arg(long)]
+    pub path: Option<String>,
+    /// Most requests to show, the most recent first
+    #[arg(short, long, default_value_t = 5)]
+    pub limit: usize,
+    /// Show every file of a request that changed many
     #[arg(long)]
     pub full: bool,
 }

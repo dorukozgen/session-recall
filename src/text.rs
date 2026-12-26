@@ -62,6 +62,26 @@ pub(crate) fn excerpt(text: &str, at: usize, radius: usize) -> String {
     format!("{before}{line}{after}")
 }
 
+/// The part of an id used in references.
+pub(crate) fn short(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
+/// Writes a number with the right form of its noun.
+pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// Writes a file size.
+#[expect(clippy::cast_precision_loss, reason = "shown with one decimal")]
+pub(crate) fn size(bytes: u64) -> String {
+    match bytes {
+        1_000_000_000.. => format!("{:.1} GB", bytes as f64 / 1e9),
+        1_000_000.. => format!("{:.0} MB", bytes as f64 / 1e6),
+        _ => format!("{:.0} KB", bytes as f64 / 1e3),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "a failed setup should fail the test")]
 mod tests {

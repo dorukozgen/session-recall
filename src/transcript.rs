@@ -6,6 +6,9 @@
 use serde::Deserialize;
 use sonic_rs::LazyValue;
 
+use crate::redact::clean;
+use crate::text::excerpt;
+
 /// Who a message comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Speaker {
@@ -52,6 +55,34 @@ pub(crate) enum Entry {
         text: String,
         is_custom: bool,
     },
+}
+
+/// The name of a session, as far as its transcript has been read.
+#[derive(Debug, Default)]
+pub(crate) struct Title {
+    text: Option<String>,
+    is_custom: bool,
+}
+
+impl Title {
+    /// Takes over a newer name, unless the user chose the one it has.
+    pub(crate) fn update(&mut self, text: String, is_custom: bool) {
+        if is_custom || !self.is_custom {
+            self.text = Some(text);
+            self.is_custom = is_custom;
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.text.is_none()
+    }
+
+    /// The name in quotes, set off from what comes before it, or nothing.
+    pub(crate) fn quoted(&self) -> String {
+        self.text.as_deref().map_or_else(String::new, |text| {
+            format!("  \"{}\"", excerpt(&clean(text), 0, 80))
+        })
+    }
 }
 
 #[derive(Deserialize)]

@@ -8,8 +8,7 @@ use anyhow::{Result, bail};
 use crate::cli::ReadArgs;
 use crate::redact::clean;
 use crate::scan::{Session, Store, scan};
-use crate::search::short;
-use crate::text::{home_relative, local_time, truncate};
+use crate::text::{local_time, short, truncate};
 use crate::transcript::{Entry, Include, Message, parse_line};
 
 /// Characters shown of a message, unless `--full` is given.
@@ -22,7 +21,7 @@ pub(crate) fn run(store: &Store, args: &ReadArgs) -> Result<String> {
         Some((session, message)) => (session, Some(message)),
         None => (args.reference.as_str(), None),
     };
-    let session = resolve(store, session_id)?;
+    let session = store.resolve(session_id)?;
     let messages = load(
         session,
         Include {
@@ -50,25 +49,6 @@ pub(crate) fn run(store: &Store, args: &ReadArgs) -> Result<String> {
     }
 }
 
-fn resolve<'a>(store: &'a Store, prefix: &str) -> Result<&'a Session> {
-    if prefix.len() < 4 {
-        bail!("{prefix:?} is too short, use a reference printed by search");
-    }
-    let found: Vec<&Session> = store
-        .sessions
-        .iter()
-        .filter(|session| session.id.starts_with(prefix))
-        .collect();
-    match found.as_slice() {
-        [] => bail!("no session begins with {prefix:?}"),
-        [session] => Ok(session),
-        several => {
-            let ids: Vec<&str> = several.iter().map(|session| session.id.as_str()).collect();
-            bail!("several sessions begin with {prefix:?}: {}", ids.join(", "))
-        }
-    }
-}
-
 fn load(session: &Session, include: Include) -> Result<Vec<Message>> {
     let (mut found, unreadable) = scan(&[session], |_, line| match parse_line(line, include)? {
         Entry::Message(message) => Some(message),
@@ -85,7 +65,7 @@ fn load(session: &Session, include: Include) -> Result<Vec<Message>> {
 
 fn position(messages: &[Message], prefix: &str) -> Result<Option<usize>> {
     if prefix.len() < 4 {
-        bail!("{prefix:?} is too short, use a reference printed by search");
+        bail!("{prefix:?} is too short, use a reference printed by search or files");
     }
     Ok(messages
         .iter()
@@ -110,13 +90,10 @@ fn render(
     };
 
     let id = session.short_id();
-    let project = messages[start]
-        .cwd
-        .as_deref()
-        .map_or_else(|| session.project.clone(), home_relative);
+    let label = session.label(messages[start].cwd.as_deref());
     let mut out = format!(
         "{}  session {}\nmessages {}-{end} of {}\n",
-        clean(&project),
+        label,
         session.id,
         start + 1,
         messages.len()

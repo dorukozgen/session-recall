@@ -5,8 +5,14 @@ use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use jiff::Timestamp;
 use rayon::prelude::*;
+
+use crate::cli::Scope;
+use crate::query::fold;
+use crate::redact::clean;
+use crate::text::{home_relative, short};
 
 /// Large files are split so that one of them cannot keep a single thread busy.
 const CHUNK: u64 = 16 * 1024 * 1024;
@@ -32,7 +38,7 @@ pub(crate) struct Session {
 impl Session {
     /// The part of the id used in references.
     pub(crate) fn short_id(&self) -> &str {
-        self.id.get(..8).unwrap_or(&self.id)
+        short(&self.id)
     }
 }
 
@@ -58,22 +64,110 @@ impl Store {
                 continue;
             };
             let project = folder.file_name().to_string_lossy().into_owned();
-            sessions.extend(files.flatten().filter_map(|file| {
-                let path = file.path();
-                if path.extension()? != "jsonl" {
-                    return None;
-                }
-                let info = file.metadata().ok().filter(fs::Metadata::is_file)?;
-                Some(Session {
-                    id: path.file_stem()?.to_str()?.to_owned(),
-                    project: project.clone(),
-                    len: info.len(),
-                    modified: info.modified().ok()?,
-                    path,
-                })
-            }));
+            sessions.extend(
+                files
+                    .flatten()
+                    .filter_map(|file| Session::from_file(&file, &project)),
+            );
         }
         Ok(Self { sessions })
+    }
+
+    /// Picks the sessions worth opening.
+    pub(crate) fn select(&self, scope: &Scope) -> Result<Vec<&Session>> {
+        let current = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
+        let here = match scope.project.as_deref() {
+            Some(".") => Some(encode_project(&std::env::current_dir()?.to_string_lossy())),
+            _ => None,
+        };
+        // A folder may be spelled with or without the accents the user types.
+        let project = scope.project.as_deref().map(|project| {
+            [project.to_lowercase(), fold(project)].map(|project| encode_project(&project))
+        });
+        Ok(self
+            .sessions
+            .iter()
+            .filter(|session| scope.include_current || current.as_deref() != Some(&session.id))
+            .filter(|session| match (&here, &project) {
+                (Some(here), _) => session.project == *here,
+                (None, Some(project)) => {
+                    let folder = session.project.to_lowercase();
+                    project.iter().any(|project| folder.contains(project))
+                }
+                (None, None) => true,
+            })
+            // A file last written before the period cannot hold anything from it.
+            .filter(|session| {
+                scope.since.is_none_or(|since| {
+                    Timestamp::try_from(session.modified).is_ok_and(|modified| modified >= since)
+                })
+            })
+            .collect())
+    }
+
+    /// Finds the one session whose id begins with `prefix`.
+    pub(crate) fn resolve(&self, prefix: &str) -> Result<&Session> {
+        if prefix.len() < 4 {
+            bail!("{prefix:?} is too short, use an id printed by search or list");
+        }
+        let found: Vec<&Session> = self
+            .sessions
+            .iter()
+            .filter(|session| session.id.starts_with(prefix))
+            .collect();
+        match found.as_slice() {
+            [] => bail!("no session begins with {prefix:?}"),
+            [session] => Ok(session),
+            several => {
+                let ids: Vec<&str> = several.iter().map(|session| session.id.as_str()).collect();
+                bail!("several sessions begin with {prefix:?}: {}", ids.join(", "))
+            }
+        }
+    }
+}
+
+impl Session {
+    /// Where the session ran, given the folder one of its lines names.
+    pub(crate) fn label(&self, cwd: Option<&str>) -> String {
+        clean(&cwd.map_or_else(|| self.project.clone(), home_relative))
+    }
+
+    /// The transcripts of the subagents this session started.
+    pub(crate) fn subagents(&self) -> Vec<Self> {
+        let folder = self.path.with_extension("").join("subagents");
+        // Most sessions have none.
+        let Ok(files) = fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        files
+            .flatten()
+            .filter_map(|file| Self::from_file(&file, &self.project))
+            .collect()
+    }
+
+    fn from_file(file: &fs::DirEntry, project: &str) -> Option<Self> {
+        let path = file.path();
+        if path.extension()? != "jsonl" {
+            return None;
+        }
+        let info = file.metadata().ok().filter(fs::Metadata::is_file)?;
+        Some(Self {
+            id: path.file_stem()?.to_str()?.to_owned(),
+            project: project.to_owned(),
+            len: info.len(),
+            modified: info.modified().ok()?,
+            path,
+        })
+    }
+}
+
+/// Tells the user which sessions are missing from the result.
+pub(crate) fn warn_unreadable(sessions: &[&Session]) {
+    for session in sessions {
+        eprintln!(
+            "session-recall: skipped {}, it cannot be read",
+            session.path.display()
+        );
     }
 }
 

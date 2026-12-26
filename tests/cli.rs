@@ -346,3 +346,178 @@ fn a_half_written_last_line_does_not_get_in_the_way() {
     fs::write(&path, text).unwrap();
     assert!(home.run(&["search", "ödeme"]).starts_with("1 match"));
 }
+
+/// A result line of a tool that changed files, as (path, kind) pairs.
+fn changed(id: &str, time: &str, files: &[(&str, &str)]) -> String {
+    let list = |kind: &str| {
+        let paths: Vec<String> = files
+            .iter()
+            .filter(|file| kind.is_empty() || file.1 == kind)
+            .map(|file| format!("{:?}", file.0))
+            .collect();
+        paths.join(",")
+    };
+    let lines = vec![r#"{"added":2,"removed":1}"#; files.len()].join(",");
+    format!(
+        r#"{{"type":"user","uuid":"{id}-x","timestamp":"{time}","cwd":"/work/shop","message":{{"content":[{{"type":"tool_result","content":"ok"}}]}},"toolUseResult":{{"stdout":"","bashEditDiff":{{"files":[],"moreFiles":{},"changedFiles":[{}],"changedLines":[{lines}],"createdFiles":[{}],"deletedFiles":[{}]}}}}}}"#,
+        files.len(),
+        list(""),
+        list("created"),
+        list("deleted"),
+    )
+}
+
+/// Two requests: the first makes two files, the second changes one of them.
+fn home_with_changes() -> Home {
+    let home = Home(tempfile::tempdir().unwrap());
+    let ask = |id: &str, time: &str, text: &str| message("user", id, time, "/work/shop", text);
+    home.write(
+        "-work-shop",
+        ALPHA,
+        &[
+            title("Checkout work"),
+            ask("a1000000", "2026-12-01T10:00:00.000Z", "build the cart"),
+            changed(
+                "a2000000",
+                "2026-12-01T10:05:00.000Z",
+                &[
+                    ("/work/shop/src/cart.rs", "created"),
+                    ("/work/shop/src/old.rs", "deleted"),
+                    ("/work/shop/try.rs", "created"),
+                    ("/tmp/scratch.txt", "created"),
+                ],
+            ),
+            changed(
+                "a3000000",
+                "2026-12-01T10:06:00.000Z",
+                &[("/work/shop/try.rs", "deleted")],
+            ),
+            ask("a4000000", "2026-12-02T10:00:00.000Z", "add a coupon field"),
+            changed(
+                "a5000000",
+                "2026-12-02T10:01:00.000Z",
+                &[("/work/shop/src/cart.rs", "edited")],
+            ),
+            changed(
+                "a6000000",
+                "2026-12-02T10:02:00.000Z",
+                &[("/work/shop/src/cart.rs", "edited")],
+            ),
+        ],
+    );
+    home
+}
+
+#[test]
+fn files_shows_what_each_request_changed_newest_first() {
+    let out = home_with_changes().run(&["files"]);
+    assert!(
+        out.starts_with("2 requests changed files (1 session"),
+        "{out}"
+    );
+    assert!(out.contains("/work/shop  \"Checkout work\""), "{out}");
+    let newest = "  2026-12-02 10:00  user    aaaaaaaa:a4000000\n    add a coupon field\n      2026-12-02 10:02  edited       +4     -2  src/cart.rs\n";
+    assert!(out.contains(newest), "{out}");
+    assert!(
+        out.find("coupon").unwrap() < out.find("build the cart").unwrap(),
+        "{out}"
+    );
+    assert!(out.contains("created      +2     -1  src/cart.rs"), "{out}");
+    assert!(out.contains("deleted      +2     -1  src/old.rs"), "{out}");
+    assert!(
+        !out.contains("try.rs"),
+        "made and removed for one request: {out}"
+    );
+    assert!(
+        !out.contains("scratch"),
+        "temporary files are left out: {out}"
+    );
+}
+
+#[test]
+fn files_can_be_narrowed() {
+    let home = home_with_changes();
+    let first = home.run(&["files", "--limit", "1"]);
+    assert!(
+        first.contains("coupon") && !first.contains("build the cart"),
+        "{first}"
+    );
+    assert!(first.contains("1 earlier request not shown"), "{first}");
+    let old = home.run(&["files", "--path", "OLD"]);
+    assert!(
+        old.contains("build the cart") && !old.contains("coupon"),
+        "{old}"
+    );
+    let until = home.run(&["files", "aaaaaaaa", "--until", "2026-12-01"]);
+    assert!(until.starts_with("1 request changed files"), "{until}");
+    assert!(
+        home.run(&["files", "--project", "blog"])
+            .starts_with("No changed files")
+    );
+}
+
+#[test]
+fn files_includes_the_work_of_subagents() {
+    let home = home_with_changes();
+    home.write(
+        &format!("-work-shop/{ALPHA}/subagents"),
+        "agent-1",
+        &[changed(
+            "e1000000",
+            "2026-12-02T10:01:30.000Z",
+            &[("/work/shop/src/coupon.rs", "created")],
+        )],
+    );
+    let out = home.run(&["files", "aaaaaaaa", "--limit", "1"]);
+    assert!(
+        out.contains("src/coupon.rs") && out.contains("add a coupon field"),
+        "{out}"
+    );
+    assert!(
+        home.run(&["list"]).starts_with("1 session "),
+        "a subagent is not a session"
+    );
+}
+
+#[test]
+fn files_counts_the_changes_of_a_fork_once() {
+    let home = home_with_changes();
+    let folder = home.0.path().join("projects/-work-shop");
+    fs::copy(
+        folder.join(format!("{ALPHA}.jsonl")),
+        folder.join("ffffffff-1.jsonl"),
+    )
+    .unwrap();
+    assert!(
+        home.run(&["files"])
+            .starts_with("2 requests changed files (2 sessions")
+    );
+}
+
+#[test]
+fn list_shows_sessions_newest_first() {
+    let out = Home::new().run(&["list"]);
+    assert!(out.starts_with("2 sessions ("), "{out}");
+    let shop = "2026-12-01 10:03  aaaaaaaa    2 requests     1 KB  /work/shop  \"Checkout work\"";
+    assert!(out.contains(shop), "{out}");
+    let blog = out.find("/work/blog  plan for the blog").unwrap();
+    assert!(blog < out.find(shop).unwrap(), "{out}");
+}
+
+#[test]
+fn list_finds_a_session_by_its_name() {
+    let home = Home::new();
+    assert!(
+        home.run(&["list", "checkout", "work"])
+            .starts_with("1 session ")
+    );
+    assert!(home.run(&["list", "nowhere"]).starts_with("0 sessions "));
+    assert!(
+        home.run(&["list", "--since", "2026-12-05"])
+            .starts_with("1 session ")
+    );
+    assert!(
+        home.run(&["list", "--limit", "1"])
+            .contains("1 earlier session not shown")
+    );
+}
