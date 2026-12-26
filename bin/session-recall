@@ -197,7 +197,9 @@ prepare() {
 if [ "${1:-}" = hook ]; then
     # Who turned the automatic part off wants nothing to happen by itself. The
     # first command prepares the program then.
-    [ "${CLAUDE_PLUGIN_OPTION_AUTOMATIC:-}" != false ] || exit 0
+    case ${CLAUDE_PLUGIN_OPTION_AUTOMATIC:-} in
+        [Ff]alse | FALSE | 0 | [Nn]o | NO | [Oo]ff | OFF) exit 0 ;;
+    esac
     if [ -e "$cache/failed" ] && mv "$cache/failed" "$cache/told" 2>/dev/null; then
         echo '{"systemMessage":"session-recall could not set up its program, so it does nothing for now. To see why, ask Claude to run: session-recall --version"}'
     fi

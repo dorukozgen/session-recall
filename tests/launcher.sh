@@ -266,8 +266,10 @@ check "four at once clear it up together" \
     '[ "$(grep -l "gnu: from" "$work"/out? | grep -c .)" = 4 ] && [ "$(downloads)" = 1 ]'
 
 on Linux x86_64
-export CLAUDE_PLUGIN_OPTION_AUTOMATIC=false
-run hook
+for off in 0 No off false; do
+    export CLAUDE_PLUGIN_OPTION_AUTOMATIC=$off
+    run hook
+done
 sleep 1
 check "when turned off, nothing is prepared by itself" '[ -z "$output" ] && [ "$(downloads)" = 0 ]'
 run hello

@@ -855,7 +855,7 @@ fn the_hook_stays_silent_otherwise() {
 fn the_hook_says_when_nothing_fits_what_was_clearly_asked_for() {
     let home = home_with_decisions();
     let out = home.send("new", "what did we decide about the kubernetes cluster?");
-    let note = "All 3 sessions were looked through, and the best match holds 0% of what";
+    let note = r"\n\n3 sessions were looked through, and the best match holds 0% of what";
     assert!(out.contains(note), "{out}");
     assert!(
         out.contains("In no past conversation: kubernetes, cluster"),

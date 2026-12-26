@@ -69,6 +69,8 @@ pub(crate) struct Recall {
     pub weight: f64,
     /// The same for what Claude still knows from the session itself.
     pub known: f64,
+    /// How many sessions could be read.
+    pub read: usize,
 }
 
 /// A message that holds some of the topic.
@@ -121,7 +123,7 @@ pub(crate) fn run(index: &mut Index<'_>, args: &RecallArgs) -> Result<String> {
 pub(crate) fn recall(index: &mut Index<'_>, question: &Question<'_>) -> Option<Recall> {
     let sessions = question.sessions;
     let topic = Topic::of(question.text)?;
-    let (titles, mut candidates, total) = collect(index, sessions, &topic);
+    let (titles, mut candidates, total, read) = collect(index, sessions, &topic);
     let is_current = |session: &&Session| question.asked_in == Some(&session.id);
     let current = sessions.iter().position(is_current);
     // The question itself is in there as well, and says nothing.
@@ -196,6 +198,7 @@ pub(crate) fn recall(index: &mut Index<'_>, question: &Question<'_>) -> Option<R
         fit,
         weight: weights.sum(),
         known,
+        read,
     })
 }
 
@@ -236,12 +239,13 @@ fn spots_of(candidates: &[Candidate]) -> impl Iterator<Item = &[Spot]> {
         .map(|candidate| candidate.spots.as_slice())
 }
 
-/// Reads all names, and the messages that hold any of the topic. Also counts all messages.
+/// Reads all names, and the messages that hold any of the topic. Also counts
+/// all messages, and the sessions that could be read.
 fn collect(
     index: &mut Index<'_>,
     sessions: &[&Session],
     topic: &Topic,
-) -> (Vec<Title>, Vec<Candidate>, usize) {
+) -> (Vec<Title>, Vec<Candidate>, usize, usize) {
     enum Found {
         Title { text: String, is_custom: bool },
         Message(u64, Message, Vec<Spot>),
@@ -294,7 +298,8 @@ fn collect(
         }
         titles.push(title);
     }
-    (titles, candidates, total.into_inner())
+    let read = sessions.len() - unreadable.len();
+    (titles, candidates, total.into_inner(), read)
 }
 
 /// Finds out which candidates belong to the same request.

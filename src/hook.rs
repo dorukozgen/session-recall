@@ -164,11 +164,11 @@ fn for_message(event: &Event) -> Option<String> {
     if found.fit < FITS {
         // Knowing this spares Claude from looking for the same words again.
         note = format!(
-            "All {} sessions were looked through, and the best match holds {:.0}% of what the \
+            "{} sessions were looked through, and the best match holds {:.0}% of what the \
              message is about. So what is meant may not be among these, or was said in other \
              words. `session-recall recall <other words>` looks for those, and `session-recall \
              search --tools <words>` also in commands, file contents and error messages.",
-            sessions.len(),
+            found.read,
             found.fit * 100.0
         );
     }
