@@ -79,7 +79,7 @@ Median times. The real history has 141 sessions, and 1.6 GB of transcripts of su
 | A message that points to earlier work | 22 ms | 41 ms | 25 ms |
 | Any other message | 6 ms | 7 ms | 5 ms |
 
-The first search looks at every line and builds the index. After that, only what is new is looked at. When there is more than 500 MB of that, a message does not wait for it: it is looked at in the background, and that message gets nothing.
+The first search looks at every line and builds the index. It was measured three times, each without an index and without a run to warm up. After that, only what is new is looked at. When there is more than 500 MB of that, a message does not wait for it: it is looked at in the background, and that message gets nothing.
 
 These times are with the files in the system's cache. With none of them there, as after a restart, a message that points to earlier work took 350 ms on the real history, `search` 330 ms and `search --tools` 1050 ms.
 

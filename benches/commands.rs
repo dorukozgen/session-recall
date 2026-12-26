@@ -184,7 +184,8 @@ impl<'a> Bench<'a> {
 
     /// Times what happens when a message is sent.
     fn time_hook(&self, name: &str, message: &str, expected: &str) {
-        let event = format!(r#"{{"hook_event_name":"UserPromptSubmit","prompt":"{message}"}}"#);
+        let message = sonic_rs::to_string(message).unwrap();
+        let event = format!(r#"{{"hook_event_name":"UserPromptSubmit","prompt":{message}}}"#);
         self.time_with_input(name, &["hook"], &event, expected);
     }
 
