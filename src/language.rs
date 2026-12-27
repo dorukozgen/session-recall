@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use crate::past::{self, Tense};
 use crate::query::fold;
 
 type Words = HashSet<&'static str>;
@@ -26,6 +27,8 @@ pub(crate) struct Language {
     letters: &'static [char],
     /// Whether short words are joined to the next one: "l'utente", "est-ce".
     pub joins: bool,
+    /// How it asks, and how it speaks of the past.
+    pub tense: &'static Tense,
 }
 
 /// How much one word says about the language, and how much letters and endings
@@ -38,10 +41,7 @@ const TYPICAL: usize = 4;
 impl Language {
     /// Finds the language of a text, or returns `None` when too little speaks for any.
     pub(crate) fn of(text: &str) -> Option<&'static Self> {
-        let words = text.split(|c: char| !c.is_alphanumeric());
-        let words = words.filter(|word| !is_name(word, text)).map(fold);
-        // Single letters are in names and paths as well.
-        let words: Vec<String> = words.filter(|word| word.len() > 1).collect();
+        let words = words_of(text);
         let evidence = LANGUAGES
             .iter()
             .map(|one| (one.evidence(text, &words), one));
@@ -49,6 +49,18 @@ impl Language {
         let ((evidence, is_clear), best) = evidence.max_by_key(|&(evidence, _)| evidence)?;
         let is_enough = evidence > LONG_WORD || is_clear;
         is_enough.then_some(best)
+    }
+
+    /// Whether a text is rather in another language than the one that asks and
+    /// speaks of the past in this way.
+    pub(crate) fn is_rather_another(text: &str, tense: &Tense) -> bool {
+        let words = words_of(text);
+        let of_it = LANGUAGES.iter().find(|one| std::ptr::eq(one.tense, tense));
+        let evidence = of_it.map_or(0, |one| one.evidence(text, &words).0);
+        // Two languages with as much are often close to each other.
+        LANGUAGES
+            .iter()
+            .any(|other| other.evidence(text, &words).0 > evidence)
     }
 
     /// The one that is taken when nothing tells which it is.
@@ -79,7 +91,7 @@ impl Language {
     }
 
     pub(crate) fn is_common(&self, word: &str) -> bool {
-        self.common.contains(word) || ANYWHERE.contains(&word)
+        self.common.contains(word) || ANYWHERE.contains(&word) || self.tense.is_question_word(word)
     }
 
     pub(crate) fn is_ending(&self, ending: &str) -> bool {
@@ -122,6 +134,14 @@ impl Language {
     }
 }
 
+/// The words that can tell the language of a text.
+fn words_of(text: &str) -> Vec<String> {
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    let words = words.filter(|word| !is_name(word, text)).map(fold);
+    // Single letters are in names and paths as well.
+    words.filter(|word| word.len() > 1).collect()
+}
+
 /// Letters at the end of a word, and what they are when no ending follows.
 const CHANGES: [(char, char); 3] = [('b', 'p'), ('d', 't'), ('g', 'k')];
 
@@ -149,31 +169,38 @@ static LANGUAGES: LazyLock<[Language; 7]> = LazyLock::new(|| {
         past: "",
         letters: &[],
         joins: false,
+        tense: &past::ENGLISH,
     };
     [
         Language {
             joins: true,
+            tense: &past::ITALIAN,
             ..language(ITALIAN_WORDS, "i e o a")
         },
         Language {
             letters: &['ã', 'õ', 'Ã', 'Õ'],
+            tense: &past::PORTUGUESE,
             ..language(PORTUGUESE_WORDS, "s es e o a os as")
         },
         Language {
             joins: true,
+            tense: &past::FRENCH,
             ..language(FRENCH_WORDS, "s e es ee ees er ez x")
         },
         Language {
             letters: &['ä', 'ß', 'Ä'],
+            tense: &past::GERMAN,
             ..language(GERMAN_WORDS, "e en er ern es em n s")
         },
         Language {
             letters: &['ñ', '¿', '¡', 'Ñ'],
+            tense: &past::SPANISH,
             ..language(SPANISH_WORDS, "s es e o a os as")
         },
         Language {
             past: TURKISH_PAST,
             letters: &['ı', 'ğ', 'ş', 'İ', 'Ğ', 'Ş'],
+            tense: &past::TURKISH,
             ..language(TURKISH_WORDS, TURKISH_ENDINGS)
         },
         language(ENGLISH_WORDS, "s es e ed ing"),

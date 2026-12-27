@@ -1796,6 +1796,114 @@ fn the_hook_does_not_speak_up_for_words_that_are_everywhere() {
 }
 
 #[test]
+fn a_question_about_the_past_needs_no_other_word_that_points_there() {
+    let home = home_with_decisions();
+    for text in [
+        "which redirect did the checkout form get",
+        "warum ging der checkout auf www verloren, welcher redirect war das",
+        "checkout formunda www redirect neden kayboluyordu",
+        "did the checkout form work with the redirect",
+    ] {
+        let out = home.send("new", text);
+        assert!(
+            out.contains("A 308 redirect for www keeps the method."),
+            "{text}: {out}"
+        );
+    }
+    for text in [
+        // Nothing of the past is asked for, or nothing there fits.
+        "which redirect does the checkout form need",
+        "why did the kubernetes cluster restart",
+        // These name no topic.
+        "what happened",
+        "why did you do that?",
+    ] {
+        assert_eq!(home.send("new", text), "", "{text}");
+    }
+}
+
+/// A conversation in which the redirect and the checkout form came up, but
+/// never both at once.
+const AT_WORK: &str = "eeeeeeee-0000-4000-8000-000000000005";
+
+fn home_at_work() -> Home {
+    let home = home_with_decisions();
+    let said = [
+        ("user", "the redirect of the shop has to go"),
+        ("assistant", "I took it out. All tests pass."),
+        ("user", "now make the checkout form wider"),
+        ("assistant", "Done, it has 640 pixels."),
+    ];
+    let lines: Vec<String> = said
+        .iter()
+        .enumerate()
+        .map(|(n, (kind, text))| {
+            let time = format!("2026-12-20T10:0{n}:00.000Z");
+            message(kind, &format!("e{n}000000"), &time, "/work/shop", text)
+        })
+        .collect();
+    home.write("-work-shop", AT_WORK, &lines);
+    home
+}
+
+#[test]
+fn a_question_about_the_work_at_hand_gets_nothing() {
+    let home = home_at_work();
+    for text in [
+        // Another session has all of these words together, but so has this conversation.
+        "why did the checkout form lose the redirect",
+        // Only the verb is new, and that says nothing about a topic.
+        "why was the checkout form lost",
+    ] {
+        assert_eq!(home.send(AT_WORK, text), "", "{text}");
+        assert!(home.send("new", text).contains("308"), "{text}");
+    }
+    // What was never spoken of here can only mean something else.
+    let out = home.send(AT_WORK, "what was in the sourdough post");
+    assert!(out.contains("bbbbbbbb:b1000000"), "{out}");
+}
+
+#[test]
+fn whether_something_was_done_is_asked_about_the_work_at_hand() {
+    let home = home_at_work();
+    let text = "was the sourdough post finished";
+    assert_eq!(home.send(AT_WORK, text), "");
+    assert!(home.send("new", text).contains("bbbbbbbb:b1000000"));
+}
+
+#[test]
+fn words_that_only_may_point_back_need_something_new_as_well() {
+    let home = home_at_work();
+    // It was all spoken of here, only never in one breath.
+    let text = "hani checkout formunda bir redirect vardı ya";
+    assert_eq!(home.send(AT_WORK, text), "");
+    assert!(home.send("new", text).contains("308"));
+    // But who names another session does not mean this one.
+    let out = home.send(
+        AT_WORK,
+        "there was another session about the checkout form redirect",
+    );
+    assert!(out.contains("308"), "{out}");
+}
+
+#[test]
+fn less_has_to_fit_where_nothing_else_can_be_meant() {
+    let home = home_at_work();
+    // Half of the words were never used anywhere.
+    for text in [
+        "which sourdough post did the kubernetes cluster get",
+        "last week the sourdough post was on the kubernetes cluster",
+    ] {
+        assert_eq!(home.send(AT_WORK, text), "", "{text}");
+        let out = home.send("new", text);
+        assert!(
+            out.contains("bbbbbbbb:b1000000") && out.contains("the best match holds 4"),
+            "{text}: {out}"
+        );
+    }
+}
+
+#[test]
 fn the_same_question_asked_before_in_a_session_does_not_count_as_known() {
     let home = home_with_decisions();
     let question = "Which redirect did we decide on for www?";

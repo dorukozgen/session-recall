@@ -20,7 +20,8 @@ use crate::cli::Scope;
 use crate::index::{Index, Kinds};
 use crate::lines::Line;
 use crate::list::latest_sessions;
-use crate::pointer::{Pointer, is_about_this_project};
+use crate::past::Asks;
+use crate::pointer::{Pointer, is_about_this_project, speaks_of_sessions};
 use crate::recall::{Question, latest, recall};
 use crate::store::{self, Session, Store, is_folder_of};
 use crate::text::{count, local_time};
@@ -31,8 +32,15 @@ const SKILL: &str = "session-recall:recall";
 const LONGEST_MESSAGE: usize = 500;
 /// What fits this well is taken for what the message is about.
 const FITS: f64 = 0.5;
+/// Less is enough at the start of a session, where nothing else can be meant.
+const FITS_AT_THE_START: f64 = 0.4;
 /// But only a topic that weighs this much. "Did we commit?" fits everywhere.
 const SAYS_SOMETHING: f64 = 0.5;
+/// When only the tense points to earlier work, so much has to be found that
+/// nobody has spoken of yet. "Why did the test fail?" is about the work at hand.
+const IS_NEWS: f64 = 0.8;
+/// And this much, about one ordinary word, when other words may point there.
+const IS_NOT_ALL_KNOWN: f64 = 0.3;
 /// How many sessions are listed for a message that asks for them, and in how
 /// many characters.
 const LISTED: usize = 20;
@@ -160,7 +168,9 @@ fn recall_for(event: &Event, message: &str, pointer: Pointer) -> Option<String> 
         return None;
     }
     let is_new = is_new(&mut index, &sessions, &event.session_id);
-    if pointer == Pointer::GoingOn && !is_new {
+    // "Did you run the tests" and "go on" mean the session they are said in,
+    // if anything has happened in it yet.
+    if !is_new && matches!(pointer, Pointer::GoingOn | Pointer::Past(Asks::Whether)) {
         return None;
     }
     let question = Question {
@@ -173,14 +183,24 @@ fn recall_for(event: &Event, message: &str, pointer: Pointer) -> Option<String> 
     let why = "The user's message seems to point to earlier work, so session-recall looked it up";
     let Some(found) = recall(&mut index, &question) else {
         // "Let's go on where we left off" names no topic, but means the last session.
-        let is_last = is_new && pointer != Pointer::SessionsAbout;
+        let is_last = is_new && !matches!(pointer, Pointer::SessionsAbout | Pointer::Past(_));
         let latest = is_last.then(|| latest(&mut index, &question))??;
         return Some(introduce(why, &latest, ""));
     };
     // It is about this conversation, which Claude has in front of it.
     let is_known = found.known > 0.0 && found.known >= 0.8 * found.fit;
-    let is_vague = matches!(pointer, Pointer::Vague | Pointer::SessionsAbout);
-    let is_likely = found.fit >= FITS || !is_vague;
+    let least = match pointer {
+        Pointer::Vague | Pointer::Past(_) if is_new => FITS_AT_THE_START,
+        Pointer::Vague | Pointer::Past(_) | Pointer::SessionsAbout => FITS,
+        _ => 0.0,
+    };
+    let news = match pointer {
+        Pointer::Past(_) => IS_NEWS,
+        // Who names another session means that one, whatever was said here.
+        Pointer::Vague if !speaks_of_sessions(message) => IS_NOT_ALL_KNOWN,
+        _ => 0.0,
+    };
+    let is_likely = found.fit >= least && found.news >= news;
     if is_known || !is_likely || found.weight < SAYS_SOMETHING {
         return None;
     }

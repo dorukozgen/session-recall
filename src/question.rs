@@ -43,6 +43,9 @@ struct Term {
     lost: Option<char>,
     /// The beginning that other forms of the word share in most languages.
     beginning: String,
+    /// Whether it is a verb that says what was done: "saved" in "where was the
+    /// video saved".
+    is_deed: bool,
 }
 
 /// Where a word of the topic is in a text.
@@ -65,13 +68,14 @@ impl Topic {
         // One line can be in another language than the next.
         for line in question.lines() {
             let language = Language::of(line).unwrap_or(whole);
-            for word in line
-                .split_whitespace()
-                .flat_map(|word| words_of(word, line, language))
-            {
-                let is_new = terms.iter().all(|term| term.word != word);
-                if is_new && terms.len() < MOST_TERMS {
-                    terms.push(Term::new(word, language));
+            for piece in line.split_whitespace() {
+                for word in words_of(piece, line, language) {
+                    let is_new = terms.iter().all(|term| term.word != word);
+                    if is_new && terms.len() < MOST_TERMS {
+                        let mut term = Term::new(word, language);
+                        term.is_deed = language.tense.has_verb(piece);
+                        terms.push(term);
+                    }
                 }
             }
         }
@@ -126,6 +130,22 @@ impl Topic {
                 .map(|holding| rarity(holding) / rarest)
                 .collect(),
         )
+    }
+
+    /// Says how much of the topic a text brings up that was not `said` before.
+    ///
+    /// A verb that only tells what was done does not count. Work at hand is asked
+    /// about with hardly any other word: "where did you save it".
+    pub(crate) fn news(&self, weights: &Weights, spots: &[Spot], said: &[Spot]) -> f64 {
+        let (held, said) = (weights.held(spots), weights.held(said));
+        let terms = self
+            .terms
+            .iter()
+            .zip(&weights.0)
+            .zip(held.iter().zip(&said));
+        let news = terms.filter(|((term, _), _)| !term.is_deed);
+        news.map(|((_, weight), (held, said))| weight * (held - said).max(0.0))
+            .sum()
     }
 
     /// The words that are in none of the texts with these spots.
@@ -214,6 +234,7 @@ impl Term {
             beginning: word.chars().take(kept).collect(),
             word,
             language,
+            is_deed: false,
         }
     }
 
@@ -275,15 +296,21 @@ impl Weights {
 
     /// Says how much of the topic is in some texts together, from 0 to 1.
     pub(crate) fn share<'a>(&self, spots: impl IntoIterator<Item = &'a Spot>) -> f64 {
-        let mut found = vec![0.0_f64; self.0.len()];
-        for spot in spots {
-            found[spot.term] = found[spot.term].max(spot.likeness);
-        }
-        let held = found
+        let held = self.held(spots);
+        let held = held
             .iter()
             .zip(&self.0)
             .map(|(likeness, weight)| likeness * weight);
         held.sum::<f64>() / self.sum()
+    }
+
+    /// Says how much of each word is in some texts together, from 0 to 1.
+    fn held<'a>(&self, spots: impl IntoIterator<Item = &'a Spot>) -> Vec<f64> {
+        let mut held = vec![0.0_f64; self.0.len()];
+        for spot in spots {
+            held[spot.term] = held[spot.term].max(spot.likeness);
+        }
+        held
     }
 
     /// Finds the stretch of at most `window` bytes that holds the most.
@@ -370,6 +397,16 @@ mod tests {
             ("hani login'i düzeltiyorduk ya", &["login", "duzelt"]),
             ("kupon konusunu hatırlıyor musun", &["kupon", "konusunu"]),
             ("geçen chat'te git için ne konuşmuştuk", &["git"]),
+            // Words that ask are no topic either.
+            (
+                "combien de lignes et lequel des imports",
+                &["lignes", "imports"],
+            ),
+            (
+                "woran lag es, und womit habt ihr den cache geleert",
+                &["lag", "habt", "cache", "geleert"],
+            ),
+            ("¿cuántas filas y adónde?", &["filas"]),
             ("CI", &["ci"]),
             ("cosa abbiamo deciso per la CI?", &["ci"]),
             ("todo", &["todo"]),
