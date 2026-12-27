@@ -185,17 +185,9 @@ Claude wrote the questions about earlier work, from conversations picked at rand
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
-## Develop
+## Contribute
 
-```bash
-cargo test
-sh tests/launcher.sh
-cargo clippy --all-targets -- -D warnings
-cargo bench
-claude --plugin-dir .
-```
-
-`bin/session-recall` prepares the program once per version and keeps it in `~/.cache/session-recall`. While changing the code, run `target/release/session-recall` instead. `scripts/release.sh` builds the programs of a release.
+Reports and changes are welcome, above all from a Mac, Windows or Linux with ARM, and from people who speak German, French, Spanish, Portuguese or Italian. [CONTRIBUTING.md](CONTRIBUTING.md) says how to report something, how to try a change and what to check before a pull request.
 
 ## License
 
