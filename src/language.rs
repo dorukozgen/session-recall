@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use crate::past::{self, Tense};
 use crate::query::fold;
 
 type Words = HashSet<&'static str>;
@@ -26,6 +27,8 @@ pub(crate) struct Language {
     letters: &'static [char],
     /// Whether short words are joined to the next one: "l'utente", "est-ce".
     pub joins: bool,
+    /// How it asks, and how it speaks of the past.
+    pub tense: &'static Tense,
 }
 
 /// How much one word says about the language, and how much letters and endings
@@ -38,10 +41,7 @@ const TYPICAL: usize = 4;
 impl Language {
     /// Finds the language of a text, or returns `None` when too little speaks for any.
     pub(crate) fn of(text: &str) -> Option<&'static Self> {
-        let words = text.split(|c: char| !c.is_alphanumeric());
-        let words = words.filter(|word| !is_name(word, text)).map(fold);
-        // Single letters are in names and paths as well.
-        let words: Vec<String> = words.filter(|word| word.len() > 1).collect();
+        let words = words_of(text);
         let evidence = LANGUAGES
             .iter()
             .map(|one| (one.evidence(text, &words), one));
@@ -49,6 +49,17 @@ impl Language {
         let ((evidence, is_clear), best) = evidence.max_by_key(|&(evidence, _)| evidence)?;
         let is_enough = evidence > LONG_WORD || is_clear;
         is_enough.then_some(best)
+    }
+
+    /// The languages for which most speaks: one, or several with as much.
+    pub(crate) fn likely(text: &str) -> Vec<&'static Self> {
+        let words = words_of(text);
+        let evidence = LANGUAGES.iter().map(|one| one.evidence(text, &words).0);
+        let evidence: Vec<usize> = evidence.collect();
+        let most = evidence.iter().max();
+        let likely = LANGUAGES.iter().zip(&evidence);
+        let likely = likely.filter(|(_, evidence)| Some(*evidence) == most);
+        likely.map(|(one, _)| one).collect()
     }
 
     /// The one that is taken when nothing tells which it is.
@@ -122,6 +133,14 @@ impl Language {
     }
 }
 
+/// The words that can tell the language of a text.
+fn words_of(text: &str) -> Vec<String> {
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    let words = words.filter(|word| !is_name(word, text)).map(fold);
+    // Single letters are in names and paths as well.
+    words.filter(|word| word.len() > 1).collect()
+}
+
 /// Letters at the end of a word, and what they are when no ending follows.
 const CHANGES: [(char, char); 3] = [('b', 'p'), ('d', 't'), ('g', 'k')];
 
@@ -149,31 +168,38 @@ static LANGUAGES: LazyLock<[Language; 7]> = LazyLock::new(|| {
         past: "",
         letters: &[],
         joins: false,
+        tense: &past::ENGLISH,
     };
     [
         Language {
             joins: true,
+            tense: &past::ITALIAN,
             ..language(ITALIAN_WORDS, "i e o a")
         },
         Language {
             letters: &['ã', 'õ', 'Ã', 'Õ'],
+            tense: &past::PORTUGUESE,
             ..language(PORTUGUESE_WORDS, "s es e o a os as")
         },
         Language {
             joins: true,
+            tense: &past::FRENCH,
             ..language(FRENCH_WORDS, "s e es ee ees er ez x")
         },
         Language {
             letters: &['ä', 'ß', 'Ä'],
+            tense: &past::GERMAN,
             ..language(GERMAN_WORDS, "e en er ern es em n s")
         },
         Language {
             letters: &['ñ', '¿', '¡', 'Ñ'],
+            tense: &past::SPANISH,
             ..language(SPANISH_WORDS, "s es e o a os as")
         },
         Language {
             past: TURKISH_PAST,
             letters: &['ı', 'ğ', 'ş', 'İ', 'Ğ', 'Ş'],
+            tense: &past::TURKISH,
             ..language(TURKISH_WORDS, TURKISH_ENDINGS)
         },
         language(ENGLISH_WORDS, "s es e ed ing"),
@@ -195,8 +221,8 @@ const ENGLISH_WORDS: &str = "\
     should shouldn so some something still stop stopped such talk talked talking tell than that \
     thats the their them then there these they thing things think this those thought time to told \
     too tried try up us use used ve very want was wasn wasnt we week were weren what whats when \
-    where which while who why will with won work worked working would wouldn yes yesterday yet \
-    you your";
+    where which while who whom whos whose why will with won work worked working would wouldn yes \
+    yesterday yet you your";
 
 const TURKISH_WORDS: &str = "\
     ac acaba al ama ancak artik asil at az bahset bak bana baska bazi belki ben bence beni benim \
@@ -206,17 +232,19 @@ const TURKISH_WORDS: &str = "\
     gibi gid gor gore gozuk gun hadi hafta hakkinda hala hangi hangileri hangileriydi hangisi \
     hangisiydi hani hatirl hatirla hatirladin hatirlar hatirlat hatirliyor hem hep hepsi her hic \
     icin icinde ile ilgili ise isi isin isinde isine isini isiyle isler isleri ist iste kac kaca \
-    kacinci kacta kadar kal kaldigim kaldigimiz kaldik kalmis kalmistik karar kararlastir kendi \
-    ki kim kimden kimdi kime kimi kimin kon konus konusma konustuk koy kur lazim mesele meselesi \
-    mevzu mevzusu mi midir misin misiniz miydi miydik miydim miydin miydiniz miyim miyiz mu mudur \
-    musun musunuz muydu muyduk muydum muydun muydunuz muyum muyuz nasil nasildi ne neden nedir \
-    neler nerde nerede nereden neredeydi nereler nerelere neresi neresiydi nereye nereyi neydi \
-    neye neyi neyin niye o oku ol olan olarak olay olayi olayina olayini oldu olsun olur on ona \
-    once onceki onlar onu onun orada oturum oturumda oturumu oturumun oyle peki sadece sana sec \
-    secmis secti sectik sefer sen senin sey seyi seyler simdi sira sirada sohbet son sonra sor \
-    soyl soyle su sunu tamam tane tanesi tekrar tum tut ugras ugrastik ustunde uzerinde var vardi \
-    varmis ve ver veya ya yani yap yapalim yaptigimiz yaptik yaz yer yerde yerden yeri yine yok \
-    yoktu zaman zaten";
+    kaci kacinci kacincisi kacinciydi kacinda kacini kacmis kacta kactan kactaydi kacti kadar kal \
+    kaldigim kaldigimiz kaldik kalmis kalmistik karar kararlastir kendi ki kim kimden kimdi kime \
+    kimi kimin kimle kimmis kon konus konusma konustuk koy kur lazim mesele meselesi mevzu \
+    mevzusu mi midir misin misiniz miydi miydik miydim miydin miydiniz miyim miyiz mu mudur musun \
+    musunuz muydu muyduk muydum muydun muydunuz muyum muyuz naptik naptin nasil nasildi nasilmis \
+    ne neden nedendi nedir neler nelerden nelerdi nelere neleri nelerin nelermis nerde nerede \
+    nereden neredeydi nereler nerelere neresi neresiydi nereye nereyi nesi nesini neyden neydi \
+    neye neyi neyin neyle neymis nicin niye niyeydi noldu o oku ol olan olarak olay olayi olayina \
+    olayini oldu olsun olur on ona once onceki onlar onu onun orada oturum oturumda oturumu \
+    oturumun oyle peki sadece sana sec secmis secti sectik sefer sen senin sey seyi seyler simdi \
+    sira sirada sohbet son sonra sor soyl soyle su sunu tamam tane tanesi tekrar tum tut ugras \
+    ugrastik ustunde uzerinde var vardi varmis ve ver veya ya yani yap yapalim yaptigimiz yaptik \
+    yaz yer yerde yerden yeri yine yok yoktu zaman zaten";
 
 /// In Turkish a word seldom comes without an ending, and often with several.
 const TURKISH_ENDINGS: &str = "\
@@ -253,41 +281,42 @@ const GERMAN_WORDS: &str = "\
     konnen konnte letzte letzten letztens letzter letztes machen mal man mehr mein meine meinen \
     mich mir mit mochte nach neulich nicht nichts noch nochmal nun nur ob oder ohne schon sehr \
     sein seine sich sie sind sitzung so soll sollen sollte sollten uber ueber um und uns unser \
-    unsere unter unterhaltung vereinbart vom von vor vorher vorige vorigen wann war waren warum \
-    was weiter weitermachen weißt welche welchem welchen welcher welches wenn wer werden wie \
-    wieder wir wird wo woche wollen wollte wollten worden wozu wurde wurden zu zuletzt zum zur \
-    zuruck zwischen";
+    unsere unter unterhaltung vereinbart viel viele vielen vom von vor vorher vorige vorigen wann \
+    war waren warum was weiter weitermachen weißt welche welchem welchen welcher welches wem wen \
+    wenn wer werden weshalb wessen weswegen wie wieder wieso wir wird wo woche wodurch wofur \
+    woher wohin wollen wollte wollten womit woran worauf worden woruber wovon wozu wurde wurden \
+    zu zuletzt zum zur zuruck zwischen";
 
 const FRENCH_WORDS: &str = "\
     a ai alors apres as au aucun aujourd aussi autre autres aux avaient avais avait avant avec \
     avez aviez avions avoir avons bien c ca car ce cela ces cet cette choisi choisir chose choses \
-    comme comment continuer convenu conversation d dans de decide decider decision deja depuis \
-    dernier derniere dernieres derniers des dire discute discuter dit dites donc dont du elle \
-    elles en encore ensuite es est et etaient etait ete etions etre eu eux faire faisait faisions \
-    fait fois hier hui ici il ils j je jusqu l la laisse le les leur leurs lors lorsqu lui m ma \
-    mais me meme memes mentionne mes moi moins mon n ne ni nos notre nous on ont ou par parce \
-    parle parler parlions pas passee pendant peu peut peux plus plusieurs pour pourquoi pouvons \
-    precedent precedente pris propos puis puisqu qu quand que quel quelle quelles quelqu quels \
-    qui quoi rappeler rappelle rappelles reprendre reste s sa sais se semaine sera ses si soir \
-    son sont souvenir souviens sujet sur t ta te tes toi ton toujours tous tout toute toutes \
-    travaillait travaille travailler travaillions tres trouve tu un une va vais vas veux voir \
-    vois vos votre vous vu y";
+    combien comme comment continuer convenu conversation d dans de decide decider decision deja \
+    depuis dernier derniere dernieres derniers des dire discute discuter dit dites donc dont du \
+    elle elles en encore ensuite es est et etaient etait ete etions etre eu eux faire faisait \
+    faisions fait fois hier hui ici il ils j je jusqu l la laisse laquelle le lequel les \
+    lesquelles lesquels leur leurs lors lorsqu lui m ma mais me meme memes mentionne mes moi \
+    moins mon n ne ni nos notre nous on ont ou par parce parle parler parlions pas passee pendant \
+    peu peut peux plus plusieurs pour pourquoi pouvons precedent precedente pris propos puis \
+    puisqu qu quand que quel quelle quelles quelqu quels qui quoi rappeler rappelle rappelles \
+    reprendre reste s sa sais se semaine sera ses si soir son sont souvenir souviens sujet sur t \
+    ta te tes toi ton toujours tous tout toute toutes travaillait travaille travailler \
+    travaillions tres trouve tu un une va vais vas veux voir vois vos votre vous vu y";
 
 const SPANISH_WORDS: &str = "\
-    a acerca acordado acordamos acordar acuerda acuerdas acuerdo ahora al algo algun alguna \
-    algunos alla alli anterior anteriores antes aqui asi aun aunque ayer bien cada como con \
-    continuar conversacion cosa cosas cual cuales cuando cuanto cuantos de decia decidido \
-    decidimos decidir decision dejamos del desde despues dia dice dicho dije dijimos dijiste \
-    donde el ella ellos en entonces entre era eramos es esa ese eso esos esta estaba estabamos \
-    estamos estan estar estas este esto estos estuvimos fue fueron ha habia habiamos hablado \
-    hablamos hablar hace hacemos hacer haces hacia han has hasta hay he hecho hemos hicimos \
-    hiciste hizo hoy la las le les lo los luego mas me mencionado mencione mi mis mismo mismos \
-    mucho muy nada ni no nos nosotros nuestra nuestro o os otra otras otro otros para pasada \
-    pasado pero poco podemos podria por porque pregunte puede puedes pues que quedamos quedo \
-    quien quiero recordar recuerda recuerdas recuerdo respecto se sea semana ser sesion sesiones \
-    si sido siempre sin sobre solo son su sus tal tambien tan te tenemos tener tenia teniamos ti \
-    tiene tienes todos trabajabamos trabajamos trabajando tu tus ultima ultimas ultimo ultimos un \
-    una uno usted va vamos ver vez vimos y ya yo";
+    a acerca acordado acordamos acordar acuerda acuerdas acuerdo adonde ahora al algo algun \
+    alguna algunos alla alli anterior anteriores antes aqui asi aun aunque ayer bien cada como \
+    con continuar conversacion cosa cosas cual cuales cuando cuanta cuantas cuanto cuantos de \
+    decia decidido decidimos decidir decision dejamos del desde despues dia dice dicho dije \
+    dijimos dijiste donde el ella ellos en entonces entre era eramos es esa ese eso esos esta \
+    estaba estabamos estamos estan estar estas este esto estos estuvimos fue fueron ha habia \
+    habiamos hablado hablamos hablar hace hacemos hacer haces hacia han has hasta hay he hecho \
+    hemos hicimos hiciste hizo hoy la las le les lo los luego mas me mencionado mencione mi mis \
+    mismo mismos mucho muy nada ni no nos nosotros nuestra nuestro o os otra otras otro otros \
+    para pasada pasado pero poco podemos podria por porque pregunte puede puedes pues que \
+    quedamos quedo quien quienes quiero recordar recuerda recuerdas recuerdo respecto se sea \
+    semana ser sesion sesiones si sido siempre sin sobre solo son su sus tal tambien tan te \
+    tenemos tener tenia teniamos ti tiene tienes todos trabajabamos trabajamos trabajando tu tus \
+    ultima ultimas ultimo ultimos un una uno usted va vamos ver vez vimos y ya yo";
 
 const PORTUGUESE_WORDS: &str = "\
     a acerca acordamos acordo agora ai ainda algo algum alguma alguns ali anterior anteriores \
@@ -300,10 +329,10 @@ const PORTUGUESE_WORDS: &str = "\
     lembra lembrar lembras lhe mais mas me mencionei mesma mesmo meu meus mim minha minhas muito \
     na nada nao nas nem nenhum no nos nossa nosso num numa o onde ontem os ou outra outras outro \
     outros para passada passado pela pelo perguntei pode podemos poderia por porque pouco pra \
-    quais qual quando quanto quantos que quem quero respeito sabe se seja sem semana sempre ser \
-    sessao sessoes seu seus sim so sobre sua suas tal tambem tao te tem temos tenho ter teu tinha \
-    tinhamos todos trabalhamos trabalhando trabalhavamos tu tudo ultima ultimas ultimo ultimos um \
-    uma vai vamos ver vez vimos voce voces";
+    quais qual quando quanta quantas quanto quantos que quem quero respeito sabe se seja sem \
+    semana sempre ser sessao sessoes seu seus sim so sobre sua suas tal tambem tao te tem temos \
+    tenho ter teu tinha tinhamos todos trabalhamos trabalhando trabalhavamos tu tudo ultima \
+    ultimas ultimo ultimos um uma vai vamos ver vez vimos voce voces";
 
 const ITALIAN_WORDS: &str = "\
     a abbiamo ad adesso ai al alcune alcuni all alla alle allo allora altra altre altri altro \
@@ -316,11 +345,12 @@ const ITALIAN_WORDS: &str = "\
     negli nei nel nell nella nelle nello niente no noi non nostra nostro o oggi ogni oppure ora \
     parlare parlato parlavamo passata passato per perche piu po poco poi possiamo potremmo \
     precedente precedenti prima proposito puo puoi qual qualche qualcosa quale quali quand quando \
-    quanti quanto quel quell quella quelle quelli quello quest questa queste questi questo qui \
-    quindi ricorda ricordare ricordi riguardo rimasti riprendere sai sara scelto scorsa scorse \
-    scorso se sei sempre senza sessione sessioni settimana si sia siamo solo sono sopra sta stata \
-    stavamo stavo stesso su sua sue sugli sui sul sull sulla sulle suo te ti tra tu tua tuo tutti \
-    tutto ultima ultime ultimi ultimo un una uno va vi via voi volta volte vorrei";
+    quanta quante quanti quanto quel quell quella quelle quelli quello quest questa queste questi \
+    questo qui quindi ricorda ricordare ricordi riguardo rimasti riprendere sai sara scelto \
+    scorsa scorse scorso se sei sempre senza sessione sessioni settimana si sia siamo solo sono \
+    sopra sta stata stavamo stavo stesso su sua sue sugli sui sul sull sulla sulle suo te ti tra \
+    tu tua tuo tutti tutto ultima ultime ultimi ultimo un una uno va vi via voi volta volte \
+    vorrei";
 
 #[cfg(test)]
 mod tests {

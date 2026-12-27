@@ -69,6 +69,9 @@ pub(crate) struct Recall {
     pub weight: f64,
     /// The same for what Claude still knows from the session itself.
     pub known: f64,
+    /// What the words weigh that the best exchange has and that Claude has not
+    /// used yet in the session itself.
+    pub news: f64,
     /// How many sessions could be read.
     pub read: usize,
 }
@@ -153,7 +156,7 @@ pub(crate) fn recall(index: &mut Index<'_>, question: &Question<'_>) -> Option<R
             * (1.0 + 0.2 * freshness(&candidate.message, now))
             * if is_here { 1.2 } else { 1.0 };
     }
-    let known = current.map_or(0.0, |current| {
+    let (known, said) = current.map_or_else(Default::default, |current| {
         split_off_known(index, sessions[current], current, &mut candidates)
     });
     let missing = topic.missing(spots_of(&candidates));
@@ -192,12 +195,23 @@ pub(crate) fn recall(index: &mut Index<'_>, question: &Question<'_>) -> Option<R
     if !missing.is_empty() {
         let _ = writeln!(out, "In no past conversation: {}", missing.join(", "));
     }
-    let fit = shown.iter().map(|best| best.fit).fold(0.0, f64::max);
+    let best = shown.iter().max_by(|a, b| a.fit.total_cmp(&b.fit));
+    // An answer is shown with its request, which often names what it is about.
+    let exchange = |best: &&Candidate| -> Vec<Spot> {
+        let of_it = candidates
+            .iter()
+            .filter(|one| (one.session, one.turn) == (best.session, best.turn));
+        let request = of_it.filter(|one| one.message.speaker == Speaker::User);
+        let request = request.flat_map(|request| &request.spots);
+        best.spots.iter().chain(request).copied().collect()
+    };
+    let found = best.map_or_else(Vec::new, exchange);
     Some(Recall {
         text: out,
-        fit,
+        fit: best.map_or(0.0, |best| best.fit),
         weight: weights.sum(),
         known,
+        news: topic.news(&weights, &found, &said),
         read,
     })
 }
@@ -341,14 +355,15 @@ fn brevity(message: &Message) -> f64 {
 
 /// Takes out what Claude still knows from the session itself.
 ///
-/// Returns how well the best of what Claude said there fits. What the user
-/// said does not count, because that can be the same question.
+/// Returns how well the best of what Claude said there fits, and all words of
+/// the topic in it. What the user said does not count, because that can be the
+/// same question.
 fn split_off_known(
     index: &mut Index<'_>,
     session: &Session,
     current: usize,
     candidates: &mut Vec<Candidate>,
-) -> f64 {
+) -> (f64, Vec<Spot>) {
     let summaries = Include {
         tools: false,
         summaries: true,
@@ -361,15 +376,17 @@ fn split_off_known(
     });
     let compacted = compacted.into_iter().flatten().max().unwrap_or_default();
     let mut fit = 0.0_f64;
+    let mut said = Vec::new();
     candidates.retain(|candidate| {
         let message = &candidate.message;
         let is_known = candidate.session == current && message.time > compacted;
         if is_known && message.speaker == Speaker::Claude {
             fit = fit.max(candidate.fit);
+            said.extend(&candidate.spots);
         }
         !is_known
     });
-    fit
+    (fit, said)
 }
 
 /// Picks the messages to show from the sorted candidates. Of a request and its
