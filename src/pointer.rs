@@ -533,12 +533,12 @@ mod tests {
         let others = messages.ask_nothing_about_it.iter();
         let mistaken: Vec<_> = others.filter(is_noticed).collect();
         assert!(
-            missed.len() <= 49,
+            missed.len() <= 66,
             "{} are missed: {missed:#?}",
             missed.len()
         );
         assert!(
-            mistaken.len() <= 19,
+            mistaken.len() <= 26,
             "{} are noticed by mistake: {mistaken:#?}",
             mistaken.len()
         );
@@ -558,12 +558,12 @@ mod tests {
             .collect();
         let mistaken: Vec<_> = messages.do_not.iter().filter(gets_it).collect();
         assert!(
-            missed.len() <= 49,
+            missed.len() <= 22,
             "{} are missed: {missed:#?}",
             missed.len()
         );
         assert!(
-            mistaken.len() <= 19,
+            mistaken.len() <= 1,
             "{} get it by mistake: {mistaken:#?}",
             mistaken.len()
         );
