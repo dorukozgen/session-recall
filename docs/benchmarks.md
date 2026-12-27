@@ -33,27 +33,32 @@ The writers of the second and the third set were asked to speak of the past in a
 
 In the middle of some other real conversation, 0.6.0 put the right exchange in front of Claude for 50% of the third set, and 0.5.1 for 35%.
 
+After the third set had been scored, an independent review of the code found mistakes, and correcting them changed how messages are recognised. The corrected version has 68% and 51% for this set, which had been read by then.
+
 ### Questions about the work at hand
 
 A question in the past tense is also how one asks about what happened a minute ago, and then nothing should be brought up. To test that, 167 points in real conversations were picked at random. Claude (Sonnet) read what had been said last and wrote what the same person might type next about it, with a verb in the past tense: "why did the test fail", "where did you put it". 122 of them are questions. Each was sent at its point, with everything that came later cut off, in all sessions. All short messages that were really sent were sent once more in the same way.
 
 | Messages that get something | 0.5.1 | 0.6.0 |
 |---|---:|---:|
-| 167 about the work at hand | 11 | 11 |
-| 1,233 real ones | 28 | 28 |
+| 167 about the work at hand | 11 | 12 |
+| 1,233 real ones | 28 | 30 |
 
-One of the 11 comes from the new rule. The others have words that were known before, such as "demiştim" ("I had said"), which people also use for what they said a minute ago. Of the 28 real ones, 14 ask for the list of sessions. Of the other 14 at most 6 had no use for what they got, which is 0.5% of all. Two that got something for no reason with 0.5.1 no longer do, and two others now do.
+So the new rule adds 1 of the 167 and 2 of the 1,233, and none of the three had a use for it. The other 11 have words that were known before, such as "demiştim" ("I had said"), which people also use for what they said a minute ago. Of the 30 real ones, 14 ask for the list of sessions. Of the other 16 at most 8 had no use for what they got, which is 0.6% of all messages.
 
 ### Seven languages
 
-Claude (Sonnet) also wrote messages in English, Turkish, German, French, Spanish, Portuguese and Italian without knowing how this works: questions about earlier work that show it by nothing but the tense, and messages that ask nothing about the past, half of them made to be mistaken for it. The words were chosen by a first set. A second one by another writer was scored before anyone had read it. All of them are in [`tests/messages.json`](../tests/messages.json).
+Claude (Sonnet) also wrote messages in English, Turkish, German, French, Spanish, Portuguese and Italian without knowing how this works: questions about earlier work that show it by nothing but the tense, and messages that ask nothing about the past, half of them made to be mistaken for it. The words were chosen by a first set. Two more, each by another writer, were scored before anyone had read them. All of them are in [`tests/messages.json`](../tests/messages.json).
 
 | | Ask about the past and are noticed | Do not and are taken for it |
 |---|---:|---:|
-| Second set | 102 of 112 | 5 of 140 |
-| All of these now, with what the misses taught | 377 of 392 | 3 of 278 |
+| Second set, before the review | 102 of 112 | 5 of 140 |
+| Third set, after it | 102 of 112 | 1 of 168 |
+| All of these now, with what the misses taught | 488 of 504 | 3 of 446 |
 
-Being noticed only means that something is looked for. As the first message of a session in a real history, one of the 140 got something. So did 5 of 35 questions about the past of something else, such as "when did python add the match statement".
+The review came in between. The reviewer knew the code and wrote sentences to provoke mistakes, and 46 of them were misunderstood: "what limit should we set", "qual è lo stato del deploy", "ne yazık ki düzelmedi". Since then the place of a word in its sentence counts, and not only its ending. All of these sentences are tests now.
+
+Being noticed only means that something is looked for. As the first message of a session in a real history, none of the 168 got anything. But 7 of 35 questions about the past of something else did, such as "when did python add the match statement".
 
 ## Answering a question
 
@@ -193,7 +198,7 @@ Median times:
 | A message that asks for the sessions | 4 ms | 4 ms | 5 ms |
 | Any other message | 6 ms | 5 ms | 5 ms |
 
-With 0.6.0 any other message takes 0.1 ms longer than before, and one of 500 characters with all seven languages in it 0.7 ms. A question in the past tense is looked up like a message that points to earlier work. With words that are nearly everywhere, as in "why did the test fail", that takes up to 50 ms on the real history, also when nothing comes of it. Of the 1,233 real messages 67 are such questions.
+With 0.6.0 any other message takes 0.1 to 0.2 ms longer than before, one of 500 characters with all seven languages in it 0.5 ms, and the worst that could be made up 4 ms. A question in the past tense is looked up like a message that points to earlier work. With words that are nearly everywhere, as in "why did the test fail", that takes 30 to 50 ms on the real history, also when nothing comes of it. Of the 1,233 real messages 61 are such questions.
 
 The first search looks at every line and builds the index. It was measured three times, each without an index and without a run to warm up. After that, only what is new is looked at. When there is more than 500 MB of that, a message does not wait for it: it is looked at in the background, and that message gets nothing.
 

@@ -27,7 +27,7 @@ What remains is Claude reading and writing.
 
 - It speaks of an earlier conversation, or of what was said or agreed in one ("what did we decide", "konuşmuştuk"). Then what comes closest is always added. When it holds less than half of the topic, Claude is told so and how to look further, which spares it a search for the same words.
 - It only has words that may mean that ("did we", "yesterday", "hani"). Then something is added when it holds at least half of the topic, or 40% of it at the start of a session.
-- It asks about something that has happened, and only the tense tells ("which limit did we pick", "kupon alanından neden vazgeçtik"). Then the same holds, and what is found has to be news to the conversation as well ([more on this](#questions-in-the-past-tense)).
+- It asks about something that has happened, and only the tense tells ("which limit did we pick", "kupon alanından neden vazgeçtik"). Then the same holds, and what is found has to be something that Claude has not spoken of in this conversation ([more on this](#questions-in-the-past-tense)).
 - It wants to go on where something stopped. In a new session that means an earlier one, otherwise the one it is in, and nothing is added.
 - It asks which sessions there are, or wants something done with those of some time or state ("reopen the chats from this morning"). Then the 20 that were active last are added, or those of the project if the message says so. When it also says what they were about, that is looked up first, and the list is only added when nothing fits.
 
@@ -78,21 +78,22 @@ The numbers behind this were chosen by how often the right exchange came up for 
 
 Many questions about earlier work have no word that says so. "Which pull request did that break" only has a question and a verb in the past tense. That is just as well how one asks about what happened a minute ago, so two things have to be told apart.
 
-**Is it such a question?** `src/past.rs` has a small table for each of the seven languages: words that ask, the usual verbs in the past, and endings that hardly any other word has. It looks at one part of a sentence at a time, because "I restarted it, what should I do next" asks nothing about the past. What makes this harder than it sounds:
+**Is it such a question?** `src/past.rs` has a small table for each of the seven languages: words that ask, the usual verbs in the past, and endings that hardly any other word has. The language of a line is decided first, because "was" asks in German and tells of the past in English. Then it looks at one part of a sentence at a time, because "I restarted it, what should I do next" asks nothing about the past. What makes this harder than it sounds:
 
-- Words that ask also join sentences. "Show me which tests failed" and "the file which was changed" ask nothing. In most languages such a word only counts at the beginning.
+- Words that ask also join sentences. "Show me which tests failed" and "I updated it, which broke the build" ask nothing. In most languages such a word only counts at the beginning.
 - The same form can be a state. "Why is this deprecated" and "warum ist das als veraltet markiert" are about now.
-- In Turkish the ending of the verb is also that of many nouns with another one: "kodu" and "testi" look like "okudu" and "kesti". Which letters come before the ending tells most of them apart, and the usual exceptions are listed.
-- The same word can be something else in the next language. "Was" asks in German. So the question and the verb have to be of the same language, and the rest of the line must not speak more for another one.
+- Many nouns end like verbs: "stato", "estado", "données", "Zertifikat". So a participle only counts together with "have" or "be", and not after an article. In Turkish the last verb of a clause decides: in "redirecti kaldırdık" the first word is the thing that was removed.
+- "What if we moved it" and "ne yazık ki düzelmedi" are fixed phrases.
 
-**Is it about the work at hand?** The conversation itself tells. Every match is compared with what the user and Claude have said since the session began or was last compacted, and the words it brings up that nobody has used yet have to weigh enough: about two ordinary words, or one that is rare. Verbs in the past do not count for this. "Where did you save the video" has hardly any other word, and people have saved things in every session. In a session that has only begun nothing has been said, so everything is new. That is all the difference there is between a new session and one that is under way, with two exceptions:
+**Is it about the work at hand?** The conversation itself tells. What the best match has of the topic is compared with what Claude has said since the session began or was last compacted. The words that are new have to weigh enough: about two ordinary words, or one that is rare. Verbs in the past do not count for this. "Where did you save the video" has hardly any other word, and people have saved things in every session. What the user said does not count as known, because that can be the same question, asked once more in other words.
 
-- A question for yes or no, such as "did you run the tests", is about the work at hand once there is any. It only counts at the start.
-- At the start 40% of the topic is enough in place of half. For questions about earlier work, matches between 40% and 50% were right as often as those above: 21 of 25, and 111 of 132.
+In a session that has only begun Claude has said nothing, so everything is new. There, three things are different:
 
-Words such as "did we" or "hani" have to bring up a little that is new as well, about one ordinary word, unless the message speaks of another session.
+- The topic only has to say something at all, like that of any other question.
+- 40% of it is enough in place of half. For questions about earlier work, matches between 40% and 50% were right as often as those above: 21 of 25, and 111 of 132. This also holds for words such as "did we" or "hani".
+- A question for yes or no, such as "did you run the tests", counts. Later it is about the work at hand.
 
-What did not help: letting those verbs weigh less when messages are ranked, asking for a single rare word instead of enough weight in total, and comparing how well the conversation itself fits, which fails when its words were never said in one breath.
+What did not help: letting verbs weigh less when messages are ranked, asking for a single rare word instead of enough weight in total, comparing how well the conversation as a whole fits, which fails when its words were never said in one breath, and asking for something new when a message has words such as "did we". That changed nothing for real messages, and lost some that were right.
 
 ## Searching
 

@@ -158,11 +158,11 @@ Run `/plugin configure session-recall@dorukozgen` and set "Recall automatically"
 ## Good to know
 
 - Messages are recognised as pointing to earlier work in English, Turkish, German, French, Spanish, Portuguese and Italian. In other languages Claude opens the skill.
-- "Why did the test fail" is a question in the past tense as well, but about the work at hand. So in a conversation that is under way such a question only brings something up when it is about something that was not spoken of there, and "did you run the tests" never does. At the start of a session a question like that can only mean earlier work.
+- "Why did the test fail" is a question in the past tense as well, but about the work at hand. So in a conversation that is under way such a question only brings something up when it is about something that Claude has not spoken of there, and "did you run the tests" never does. At the start of a session a question like that can only mean earlier work.
 - Programs have sessions and chats as well. "The chats are not sorted" or "list the user's sessions on this page" does not bring up the list of yours. When you do want it and it does not come, "my sessions" or "Claude sessions" helps.
 - What is looked for is found in any language. For these seven the plugin also knows which words say nothing about a topic, and which endings make another form of the same word.
 - When you clearly speak of an earlier conversation and nothing fits well, Claude gets what comes closest and is told that it may not be what you mean.
-- Nothing is added when your message only might point back and little fits, when all that fits are words that are everywhere ("did we commit?"), when the message is long, or when the topic has been covered since the current conversation began or was last compacted.
+- Nothing is added when your message only might point back and little fits, when all that fits are words that are everywhere ("did we commit?"), when the message is long, or when Claude has said something about it since the current conversation began or was last compacted.
 - In auto mode Claude Code checks every command before it runs, which takes 0.5 to 1.6 seconds each time. That does not apply to what the plugin adds by itself. If Claude often looks further, you can allow the command for good with the permission rule `Bash(session-recall *)`. All it can do is read your sessions.
 - Only sessions on this computer are looked at, and only as long as Claude Code keeps them (`cleanupPeriodDays`, 30 days by default).
 - What subagents wrote is not searched. The files they changed are listed.
@@ -181,7 +181,7 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 | Search every session, tool output included | 7.4 s | **0.2 s** |
 | List the sessions with a command | 39 ms | 39 ms |
 
-Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The 36 were picked from those with an answer that can be checked. For the latest 112 questions, the right place was found for 87%. For 66% it was in front of Claude before it started, and otherwise Claude had to look for itself. Questions about the work at hand are asked in the same way: of 167 such messages 11 brought something up that was not needed.
+Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The 36 were picked from those with an answer that can be checked. For the latest 112 questions, the right place was found for 87%. For 66% it was in front of Claude before it started, and otherwise Claude had to look for itself. Questions about the work at hand are asked in the same way: of 167 such messages 12 brought something up that was not needed.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
