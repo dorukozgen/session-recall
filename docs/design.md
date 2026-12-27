@@ -26,13 +26,14 @@ What remains is Claude reading and writing.
 **Better silent than wrong.** Whatever is added stays in the conversation and costs attention. So it depends on how a message points back:
 
 - It speaks of an earlier conversation, or of what was said or agreed in one ("what did we decide", "konuşmuştuk"). Then what comes closest is always added. When it holds less than half of the topic, Claude is told so and how to look further, which spares it a search for the same words.
-- It only has words that may mean that ("did we", "yesterday", "hani"). Then something is added when it holds at least half of the topic.
+- It only has words that may mean that ("did we", "yesterday", "hani"). Then something is added when it holds at least half of the topic, or 40% of it at the start of a session.
+- It asks about something that has happened, and only the tense tells ("which limit did we pick", "kupon alanından neden vazgeçtik"). Then the same holds, and what is found has to be news to the conversation as well ([more on this](#questions-in-the-past-tense)).
 - It wants to go on where something stopped. In a new session that means an earlier one, otherwise the one it is in, and nothing is added.
 - It asks which sessions there are, or wants something done with those of some time or state ("reopen the chats from this morning"). Then the 20 that were active last are added, or those of the project if the message says so. When it also says what they were about, that is looked up first, and the list is only added when nothing fits.
 
   Programs have sessions and chats as well, so the word alone says nothing. The words of the sentence are weighed: a question for which ones, "my", a recent time, a state such as "running", and what one does with sessions. One of these is not enough, and anything that belongs to a program ("page", "endpoint", "user") rules it out (`src/pointer.rs`).
 
-In all of these the topic needs words that are not everywhere, and Claude must not have talked about it in this conversation already. Long messages are left alone, because they bring their context along. Of 823 messages in a real history, 20 were taken for pointing back. The skill covers everything else.
+In all of these the topic needs words that are not everywhere, and Claude must not have talked about it in this conversation already. Long messages are left alone, because they bring their context along. Of 1,233 short messages in a real history, 14 get excerpts and 14 the list of sessions. The skill covers everything else.
 
 **What a session has forgotten is past as well.** After a long session is compacted, Claude only has a summary. What was said before that is recalled like any other session.
 
@@ -72,6 +73,26 @@ Messages typed while Claude was working are stored differently, as attachments. 
 English, Turkish, German, French, Spanish, Portuguese and Italian are known this way (`src/language.rs`). A single short word does not decide on the language, because "mit", "os" and "man" are words here and names there, and a word in capitals is always a name. Any other language works as well, only less precisely: words that are in every message count for little anyway, and the beginning of a long word is enough to notice most of its forms. Chinese, Japanese and Thai are written without spaces, so there every two letters count as a word.
 
 The numbers behind this were chosen by how often the right exchange came up for questions like the ones people ask, and then checked with questions that had no part in it. [Benchmarks](benchmarks.md#finding-what-is-meant) has the results. Some ideas made no difference there and were left out: a dictionary of Turkish and English words for the same thing, what the exchanges before and after hold, and counting rare words for even more.
+
+## Questions in the past tense
+
+Many questions about earlier work have no word that says so. "Which pull request did that break" only has a question and a verb in the past tense. That is just as well how one asks about what happened a minute ago, so two things have to be told apart.
+
+**Is it such a question?** `src/past.rs` has a small table for each of the seven languages: words that ask, the usual verbs in the past, and endings that hardly any other word has. It looks at one part of a sentence at a time, because "I restarted it, what should I do next" asks nothing about the past. What makes this harder than it sounds:
+
+- Words that ask also join sentences. "Show me which tests failed" and "the file which was changed" ask nothing. In most languages such a word only counts at the beginning.
+- The same form can be a state. "Why is this deprecated" and "warum ist das als veraltet markiert" are about now.
+- In Turkish the ending of the verb is also that of many nouns with another one: "kodu" and "testi" look like "okudu" and "kesti". Which letters come before the ending tells most of them apart, and the usual exceptions are listed.
+- The same word can be something else in the next language. "Was" asks in German. So the question and the verb have to be of the same language, and the rest of the line must not speak more for another one.
+
+**Is it about the work at hand?** The conversation itself tells. Every match is compared with what the user and Claude have said since the session began or was last compacted, and the words it brings up that nobody has used yet have to weigh enough: about two ordinary words, or one that is rare. Verbs in the past do not count for this. "Where did you save the video" has hardly any other word, and people have saved things in every session. In a session that has only begun nothing has been said, so everything is new. That is all the difference there is between a new session and one that is under way, with two exceptions:
+
+- A question for yes or no, such as "did you run the tests", is about the work at hand once there is any. It only counts at the start.
+- At the start 40% of the topic is enough in place of half. For questions about earlier work, matches between 40% and 50% were right as often as those above: 21 of 25, and 111 of 132.
+
+Words such as "did we" or "hani" have to bring up a little that is new as well, about one ordinary word, unless the message speaks of another session.
+
+What did not help: letting those verbs weigh less when messages are ranked, asking for a single rare word instead of enough weight in total, and comparing how well the conversation itself fits, which fails when its words were never said in one breath.
 
 ## Searching
 
