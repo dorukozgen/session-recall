@@ -468,6 +468,13 @@ impl Tense {
         if !is_other && word.is_in(self.either) {
             return Time::Either;
         }
+        // "Where did you save it" has the verb after who did it, in its basic form.
+        let mut before = words[..at].iter().rev();
+        let is_told = before.next().is_some_and(|last| last.is_in(self.subjects));
+        let helps = before.find(|word| !word.is("t"));
+        if is_told && helps.is_some_and(|helps| helps.is_in(self.inverts)) {
+            return Time::Past;
+        }
         let is_other = is_other && !word.is_listed(self.participles);
         if self.is_participle_in(words, at) && !is_other {
             return Time::Past;
@@ -953,6 +960,26 @@ mod tests {
             "wer hat das zertifikat erneuert",
         ];
         assert_eq!(others(&messages, Some(Asks::What)), [""; 0]);
+    }
+
+    #[test]
+    fn verbs_that_say_what_was_done_are_told_from_nouns() {
+        for (line, expected) in [
+            // After "did" the verb has its basic form.
+            ("where did you save the video", &["did", "save"][..]),
+            ("why didn't it finish", &["didn", "finish"]),
+            ("the saved video is gone", &[]),
+            ("redirecti kaldırdık", &["kaldirdik"]),
+            ("hai cambiato lo stato del deploy", &["cambiato"]),
+            ("el estado del pedido no cambia", &[]),
+            ("wir haben das zertifikat erneuert", &["erneuert"]),
+            ("on a changé la clé", &["change"]),
+        ] {
+            let [language, ..] = Language::likely(line)[..] else {
+                panic!("{line}");
+            };
+            assert_eq!(language.tense.deeds(line), expected, "{line}");
+        }
     }
 
     /// Those of the messages that ask something else than they should.
