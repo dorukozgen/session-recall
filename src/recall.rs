@@ -39,7 +39,9 @@ const ROOM_FOR_OUTCOME: usize = 400;
 /// How much a word counts that is not in an answer but in its request.
 const FROM_REQUEST: f64 = 0.6;
 /// A message is shown when it fits at least this well, compared to the best one.
-const WORTH_SHOWING: f64 = 0.45;
+const WORTH_SHOWING: f64 = 0.55;
+/// When all others are below this, the best one is nearly always what is meant.
+const FAR_BEHIND: f64 = 0.8;
 /// A session has a fitting name when it holds this much of the topic.
 const FITTING_NAME: f64 = 0.3;
 /// How many sessions with a fitting name are listed.
@@ -57,6 +59,8 @@ pub(crate) struct Question<'a> {
     pub asked_in: Option<&'a str>,
     /// Only what was said in this period is shown.
     pub scope: &'a Scope,
+    /// Whether somebody looks for it. What comes unasked has to be short.
+    pub is_asked_for: bool,
 }
 
 /// What was found for a question.
@@ -74,6 +78,8 @@ pub(crate) struct Recall {
     pub news: f64,
     /// How many sessions could be read.
     pub read: usize,
+    /// How many other matches are not shown because one is far ahead of them.
+    pub left_out: usize,
 }
 
 /// A message that holds some of the topic.
@@ -103,6 +109,7 @@ pub(crate) fn run(index: &mut Index<'_>, args: &RecallArgs) -> Result<String> {
         here: here.map(|here| index.store.project_of(&here)),
         asked_in: current.as_deref().filter(|_| !args.scope.include_current),
         scope: &args.scope,
+        is_asked_for: true,
     };
     let Some(found) = recall(index, &question) else {
         let latest = latest(index, &question);
@@ -179,7 +186,12 @@ pub(crate) fn recall(index: &mut Index<'_>, question: &Question<'_>) -> Option<R
         scope: question.scope,
     };
     let asked_for = report.write_sessions(&fitting);
-    let shown = pick(&candidates);
+    let mut shown = pick(&candidates);
+    let left_out = if question.is_asked_for {
+        0
+    } else {
+        leave_the_best(&mut shown)
+    };
     let request = report.write_matches(&shown, |text| {
         weights.heaviest(&topic.spots(&fold(text)), WINDOW).1
     });
@@ -213,6 +225,7 @@ pub(crate) fn recall(index: &mut Index<'_>, question: &Question<'_>) -> Option<R
         known,
         news: topic.news(&weights, &found, &said),
         read,
+        left_out,
     })
 }
 
@@ -423,6 +436,22 @@ fn pick(candidates: &[Candidate]) -> Vec<&Candidate> {
         }
     }
     picked
+}
+
+/// Takes the others out when the first match is far ahead of all of them, and says
+/// how many that were.
+fn leave_the_best(shown: &mut Vec<&Candidate>) -> usize {
+    let [first, others @ ..] = shown.as_slice() else {
+        return 0;
+    };
+    let is_behind =
+        |other: &&Candidate| other.score < FAR_BEHIND * first.score && other.fit < first.fit;
+    if !others.iter().all(is_behind) {
+        return 0;
+    }
+    let left_out = others.len();
+    shown.truncate(1);
+    left_out
 }
 
 /// Shares the room between matches. When one is far ahead it gets more than half
