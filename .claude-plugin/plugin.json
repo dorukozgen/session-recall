@@ -1,6 +1,6 @@
 {
   "name": "session-recall",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Remembers your past Claude Code sessions: when a message points to earlier work, what was said and done then is in front of Claude at once.",
   "author": {
     "name": "Doruk Özgen",
