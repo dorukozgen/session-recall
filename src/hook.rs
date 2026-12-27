@@ -9,6 +9,7 @@
 //! without it.
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -177,6 +178,7 @@ fn recall_for(event: &Event, message: &str, pointer: Pointer) -> Option<String> 
         here: Some(event.project(&store)),
         asked_in: Some(&event.session_id),
         scope: &Scope::default(),
+        is_asked_for: false,
     };
     let why = "The user's message seems to point to earlier work, so session-recall looked it up";
     let Some(found) = recall(&mut index, &question) else {
@@ -212,6 +214,15 @@ fn recall_for(event: &Event, message: &str, pointer: Pointer) -> Option<String> 
              search --tools '<words>'` also in commands, file contents and error messages.",
             found.read,
             found.fit * 100.0
+        );
+    }
+    if found.left_out > 0 {
+        let others = count(found.left_out, "other fits", "others fit");
+        let _ = write!(
+            note,
+            "{}Only the best match is shown, because {others} much less. `session-recall recall \
+             '<question>'` shows them as well.",
+            if note.is_empty() { "" } else { " " }
         );
     }
     Some(introduce(why, &found.text, &note))
@@ -252,6 +263,7 @@ fn for_skill(event: &Event, arguments: &str) -> Option<String> {
         here: Some(event.project(&store)),
         asked_in: Some(&event.session_id),
         scope: &Scope::default(),
+        is_asked_for: true,
     };
     let found = match recall(&mut index, &question) {
         Some(found) if found.text.is_empty() => return None,

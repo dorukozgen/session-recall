@@ -1864,6 +1864,55 @@ fn a_question_about_the_work_at_hand_gets_nothing() {
 }
 
 #[test]
+fn one_that_is_far_ahead_comes_without_the_others() {
+    let home = Home::new();
+    let write = |n: usize, request: &str, answer: &str| {
+        let id = |kind: usize| format!("{n}{kind}000000");
+        let time = |minute: usize| format!("2026-12-0{n}T10:0{minute}:00.000Z");
+        let lines = [
+            message("user", &id(0), &time(0), "/work/shop", request),
+            message("assistant", &id(1), &time(1), "/work/shop", answer),
+        ];
+        let session = format!("{n}{n}{n}{n}{n}{n}{n}{n}-0000-4000-8000-000000000000");
+        home.write("-work-shop", &session, &lines);
+    };
+    write(
+        1,
+        "which redirect fits the coupon domain of the shop",
+        "A 308 fits the coupon domain of the shop.",
+    );
+    // These have three of the four words.
+    write(
+        2,
+        "is the coupon domain of the shop slow",
+        "No, it is fine.",
+    );
+    write(3, "the coupon redirect of the shop is gone", "It is back.");
+
+    let question = "which redirect did we take for the coupon domain of the shop";
+    let out = home.send("new", question);
+    assert!(out.contains("A 308 fits"), "{out}");
+    assert!(!out.contains("it is fine"), "{out}");
+    assert!(out.contains("2 others fit much less"), "{out}");
+    // Who looks for it gets all of them.
+    let all = home.run(&["recall", question]);
+    assert!(
+        all.contains("A 308 fits") && all.contains("it is fine"),
+        "{all}"
+    );
+
+    // With another one that fits as well, nobody can tell which is meant.
+    write(
+        4,
+        "which redirect fits the coupon domain of the shop now",
+        "The coupon domain of the shop has a 307.",
+    );
+    let out = home.send("new", question);
+    assert!(out.contains("A 308 fits") && out.contains("a 307"), "{out}");
+    assert!(!out.contains("fit much less"), "{out}");
+}
+
+#[test]
 fn a_verb_brings_nothing_up_where_only_the_work_at_hand_is_meant() {
     let home = Home::new();
     let session = |said: &[(&str, &str)], id: &str, day: u8| -> Vec<String> {
