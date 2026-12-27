@@ -347,17 +347,32 @@ if [ ! -w "$cache" ]; then
         '[ $code = 1 ] && says "nothing can be written" && ! says "waiting for it"'
     run hook
     check "and the hook does not fail there either" '[ $code = 0 ] && [ -z "$output" ]'
+    # What it does in the background must not get into the next check.
+    sleep 1
 fi
 chmod 755 "$cache"
 
-# A full disk: the file can be made, but nothing be written to it.
-if [ -e /dev/full ]; then
+# Git Bash makes a copy in place of a link, and one of these would have no end.
+if [ -e /dev/full ] && [ -L "$work/system/sh" ]; then
+    # A full disk: the file can be made, but nothing be written to it.
     on Linux x86_64
     mkdir -p "$cache"
     ln -s /dev/full "$cache/preparing"
     run hello
     check "on a full disk it stops, and leaves no lock" \
         '[ $code = 1 ] && says "nothing can be written" && is_clean && [ ! -L "$cache/preparing" ]'
+
+    # Whatever has become of the lock in the meantime, reading it has to end.
+    touch "$work/slow"
+    on Linux x86_64
+    (ulimit -t 5 && start hello) >/dev/null 2>&1 &
+    sleep 1
+    ln -sf /dev/full "$cache/preparing"
+    wait $!
+    code=$?
+    output=
+    check "a lock that has no end is not read" '[ $code = 0 ] && [ -x "$cache/session-recall" ]'
+    rm "$work/slow"
 fi
 
 echo "$checks checks, $failed failed"
