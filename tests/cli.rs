@@ -1796,6 +1796,181 @@ fn the_hook_does_not_speak_up_for_words_that_are_everywhere() {
 }
 
 #[test]
+fn a_question_about_the_past_needs_no_other_word_that_points_there() {
+    let home = home_with_decisions();
+    for text in [
+        "which redirect did the checkout form get",
+        "warum ging der checkout auf www verloren, welcher redirect war das",
+        "checkout formunda www redirect neden kayboluyordu",
+        "did the checkout form work with the redirect",
+    ] {
+        let out = home.send("new", text);
+        assert!(
+            out.contains("A 308 redirect for www keeps the method."),
+            "{text}: {out}"
+        );
+    }
+    for text in [
+        // Nothing of the past is asked for, or nothing there fits.
+        "which redirect does the checkout form need",
+        "why did the kubernetes cluster restart",
+        // These name no topic.
+        "what happened",
+        "why did you do that?",
+    ] {
+        assert_eq!(home.send("new", text), "", "{text}");
+    }
+}
+
+/// A conversation in which Claude spoke of the redirect and of the checkout
+/// form, but never of both at once.
+const AT_WORK: &str = "eeeeeeee-0000-4000-8000-000000000005";
+
+fn home_at_work() -> Home {
+    let home = home_with_decisions();
+    let said = [
+        ("user", "the redirect of the shop has to go"),
+        ("assistant", "I took the redirect out. All tests pass."),
+        ("user", "now make the checkout wider"),
+        ("assistant", "Done, the checkout form has 640 pixels."),
+    ];
+    let lines: Vec<String> = said
+        .iter()
+        .enumerate()
+        .map(|(n, (kind, text))| {
+            let time = format!("2026-12-20T10:0{n}:00.000Z");
+            message(kind, &format!("e{n}000000"), &time, "/work/shop", text)
+        })
+        .collect();
+    home.write("-work-shop", AT_WORK, &lines);
+    home
+}
+
+#[test]
+fn a_question_about_the_work_at_hand_gets_nothing() {
+    let home = home_at_work();
+    for text in [
+        // Another session has all of these words together, but so has this conversation.
+        "why did the checkout form lose the redirect",
+        // Only the verb is new, and that says nothing about a topic.
+        "why was the checkout form lost",
+    ] {
+        assert_eq!(home.send(AT_WORK, text), "", "{text}");
+        assert!(home.send("new", text).contains("308"), "{text}");
+    }
+    // What was never spoken of here can only mean something else.
+    let out = home.send(AT_WORK, "what was in the sourdough post");
+    assert!(out.contains("bbbbbbbb:b1000000"), "{out}");
+}
+
+#[test]
+fn a_noun_that_looks_like_a_verb_is_still_a_topic() {
+    let home = home_with_decisions();
+    let said = [
+        ("user", "quale formato per la cache, sqlite o json?"),
+        ("assistant", "Ho scelto sqlite, il formato json era lento."),
+        ("user", "el estado del pedido no cambia"),
+        ("assistant", "El estado del pedido se guarda ahora."),
+        ("user", "das zertifikat ist abgelaufen"),
+        ("assistant", "Das Zertifikat gilt wieder 90 Tage."),
+    ];
+    let lines: Vec<String> = said
+        .iter()
+        .enumerate()
+        .map(|(n, (kind, text))| {
+            let time = format!("2026-12-01T10:0{n}:00.000Z");
+            message(kind, &format!("f{n}000000"), &time, "/work/shop", text)
+        })
+        .collect();
+    home.write("-work-shop", "ffffffff-0000-4000-8000-000000000006", &lines);
+    for (text, expected) in [
+        ("ieri parlavamo di sqlite", "f1000000"),
+        ("ayer vimos el estado del pedido", "f3000000"),
+        ("gestern ging es um das zertifikat", "f5000000"),
+        // One word is a topic as well, if it is not everywhere.
+        ("warum hatten wir das zertifikat erneuert", "f5000000"),
+        ("why did you go with sqlite", "f1000000"),
+    ] {
+        let out = home.send("new", text);
+        assert!(out.contains(expected), "{text}: {out}");
+    }
+}
+
+#[test]
+fn what_was_only_asked_is_not_known_yet() {
+    let home = home_with_decisions();
+    let said = [
+        ("user", "whats the redirect of the checkout form"),
+        ("assistant", "Which one do you mean?"),
+    ];
+    let lines: Vec<String> = said
+        .iter()
+        .enumerate()
+        .map(|(n, (kind, text))| {
+            let time = format!("2026-12-20T10:0{n}:00.000Z");
+            message(kind, &format!("e{n}000000"), &time, "/work/shop", text)
+        })
+        .collect();
+    home.write("-work-shop", AT_WORK, &lines);
+    for text in [
+        "remind me what the redirect of the checkout form was",
+        "you told me the redirect of the checkout form yesterday",
+        "which redirect did the checkout form get",
+    ] {
+        let out = home.send(AT_WORK, text);
+        assert!(out.contains("308"), "{text}: {out}");
+    }
+}
+
+#[test]
+fn a_name_that_begins_like_a_question_word_is_looked_for() {
+    let home = home_with_decisions();
+    home.write(
+        "-work-shop",
+        "ffffffff-0000-4000-8000-000000000006",
+        &[message(
+            "assistant",
+            "f1000000",
+            "2026-12-01T10:00:00.000Z",
+            "/work/shop",
+            "nerdctl is installed, and the hanging build is fixed",
+        )],
+    );
+    for question in [
+        "nerdctl nasıl kurmuştuk",
+        "hanging sorununu nasıl çözmüştük",
+    ] {
+        let out = home.run(&["recall", question]);
+        assert!(out.contains("ffffffff:f1000000"), "{question}: {out}");
+    }
+}
+
+#[test]
+fn whether_something_was_done_is_asked_about_the_work_at_hand() {
+    let home = home_at_work();
+    let text = "was the sourdough post finished";
+    assert_eq!(home.send(AT_WORK, text), "");
+    assert!(home.send("new", text).contains("bbbbbbbb:b1000000"));
+}
+
+#[test]
+fn less_has_to_fit_where_nothing_else_can_be_meant() {
+    let home = home_at_work();
+    // Half of the words were never used anywhere.
+    for text in [
+        "which sourdough post did the kubernetes cluster get",
+        "last week the sourdough post was on the kubernetes cluster",
+    ] {
+        assert_eq!(home.send(AT_WORK, text), "", "{text}");
+        let out = home.send("new", text);
+        assert!(
+            out.contains("bbbbbbbb:b1000000") && out.contains("the best match holds 4"),
+            "{text}: {out}"
+        );
+    }
+}
+
+#[test]
 fn the_same_question_asked_before_in_a_session_does_not_count_as_known() {
     let home = home_with_decisions();
     let question = "Which redirect did we decide on for www?";

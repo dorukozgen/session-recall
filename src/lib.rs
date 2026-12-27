@@ -11,6 +11,7 @@ mod index;
 mod language;
 mod lines;
 mod list;
+mod past;
 mod pointer;
 mod query;
 mod question;

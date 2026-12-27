@@ -8,7 +8,7 @@ A [Claude Code](https://code.claude.com) plugin that gives every new session the
 
 Claude Code already stores every session on your disk, but a new session knows nothing of them. This plugin does three things about that:
 
-- **When your message clearly points to earlier work, the answer is already there.** "What did we decide", "last time", "do you remember", "geçen konuşmuştuk": the plugin looks up what fits and puts it in front of Claude before it starts. That takes about 0.03 seconds, and Claude does not have to run anything.
+- **When your message points to earlier work, the answer is already there.** "What did we decide", "do you remember", "geçen konuşmuştuk", or simply a question in the past tense such as "why did you drop the cache": the plugin looks up what fits and puts it in front of Claude before it starts. That takes about 0.03 seconds, and Claude does not have to run anything.
 - **When you ask for your sessions, the list is already there as well.** "Which sessions did I have open?", "reopen the chats that were active in the last 5 hours", "hangi oturumlar yarıda kaldı": Claude starts with the latest ones in front of it, and sees which of them were cut off before it was done.
 - **In all other cases Claude can look for itself**, with a skill and a small, fast program that searches your sessions, lists them and shows which files were changed and why.
 
@@ -157,7 +157,8 @@ Run `/plugin configure session-recall@dorukozgen` and set "Recall automatically"
 
 ## Good to know
 
-- Messages are recognised as pointing to earlier work in English and Turkish, and in clear cases in German, French, Spanish, Portuguese and Italian. In other languages Claude opens the skill.
+- Messages are recognised as pointing to earlier work in English, Turkish, German, French, Spanish, Portuguese and Italian. In other languages Claude opens the skill.
+- "Why did the test fail" is a question in the past tense as well, but about the work at hand. So in a conversation that is under way such a question only brings something up when it is about something that Claude has not spoken of there, and "did you run the tests" never does. At the start of a session a question like that can only mean earlier work.
 - Programs have sessions and chats as well. "The chats are not sorted" or "list the user's sessions on this page" does not bring up the list of yours. When you do want it and it does not come, "my sessions" or "Claude sessions" helps.
 - What is looked for is found in any language. For these seven the plugin also knows which words say nothing about a topic, and which endings make another form of the same word.
 - When you clearly speak of an earlier conversation and nothing fits well, Claude gets what comes closest and is told that it may not be what you mean.
@@ -174,13 +175,13 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 
 | | Claude Code alone | With session-recall |
 |---|---:|---:|
-| 24 questions about earlier work | 1 right, 324 s | **20 right, 263 s** |
+| 36 questions about earlier work | 1 right, 562 s | **28 right, 368 s** |
 | Five more in the desktop app, with its session tools | 2 right, 1802 s | **5 right, 230 s** |
 | Three about which sessions there are, three times each | 2 of 9 right, 88 s | **9 of 9 right, 56 s** |
 | Search every session, tool output included | 7.4 s | **0.2 s** |
 | List the sessions with a command | 39 ms | 39 ms |
 
-Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The 24 were picked from those with an answer that can be checked. Of all 168, the right place was found for 89%. For 62% it was in front of Claude before it started, and otherwise Claude had to look for itself. That depends on how you ask: "what did we decide about X" is noticed nearly always, "which limit was that" is not.
+Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The 36 were picked from those with an answer that can be checked. For the latest 112 questions, the right place was found for 87%. For 66% it was in front of Claude before it started, and otherwise Claude had to look for itself. Questions about the work at hand are asked in the same way: of 167 such messages 12 brought something up that was not needed.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 

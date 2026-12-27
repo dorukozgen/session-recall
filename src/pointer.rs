@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use regex::{Regex, RegexSet};
 
+use crate::past::{Asks, asks_about_the_past};
 use crate::query::fold;
 
 /// How a message points to earlier work.
@@ -21,6 +22,9 @@ pub(crate) enum Pointer {
     Clear,
     /// It has words that are often used for that, and for other things as well.
     Vague,
+    /// It asks about something that has happened, and nothing but the tense tells.
+    /// That is also how one asks about what happened a minute ago.
+    Past(Asks),
     /// It wants to go on where something stopped. In a new conversation that
     /// was an earlier one, and otherwise it is this one.
     GoingOn,
@@ -91,7 +95,8 @@ impl Pointer {
         }
         let found = PATTERNS.matches(&fold(message));
         let pointers = [Self::Clear, Self::Vague, Self::GoingOn];
-        found.iter().next().map(|first| pointers[first])
+        let found = found.iter().next().map(|first| pointers[first]);
+        found.or_else(|| asks_about_the_past(message).map(Self::Past))
     }
 }
 
@@ -505,17 +510,43 @@ mod tests {
         }
     }
 
+    #[derive(serde::Deserialize)]
+    struct Messages {
+        want_the_list: Vec<String>,
+        do_not: Vec<String>,
+        ask_about_the_past: Vec<String>,
+        ask_nothing_about_it: Vec<String>,
+    }
+
     /// The messages were written by Claude, which did not know how this works.
     /// `docs/benchmarks.md` tells how that went before the words were chosen by them.
+    fn messages() -> Messages {
+        sonic_rs::from_str(include_str!("../tests/messages.json")).expect("the file is valid")
+    }
+
+    #[test]
+    fn hardly_a_question_about_the_past_is_missed() {
+        let messages = messages();
+        let is_noticed = |message: &&String| Pointer::of(message).is_some();
+        let past = messages.ask_about_the_past.iter();
+        let missed: Vec<_> = past.filter(|message| !is_noticed(message)).collect();
+        let others = messages.ask_nothing_about_it.iter();
+        let mistaken: Vec<_> = others.filter(is_noticed).collect();
+        assert!(
+            missed.len() <= 16,
+            "{} are missed: {missed:#?}",
+            missed.len()
+        );
+        assert!(
+            mistaken.len() <= 3,
+            "{} are noticed by mistake: {mistaken:#?}",
+            mistaken.len()
+        );
+    }
+
     #[test]
     fn hardly_a_message_is_misunderstood() {
-        #[derive(serde::Deserialize)]
-        struct Messages {
-            want_the_list: Vec<String>,
-            do_not: Vec<String>,
-        }
-        let messages: Messages =
-            sonic_rs::from_str(include_str!("../tests/messages.json")).expect("the file is valid");
+        let messages = messages();
         let gets_it = |message: &&String| {
             let pointer = Pointer::of(message);
             matches!(pointer, Some(Pointer::Sessions | Pointer::SessionsAbout))

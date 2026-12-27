@@ -1,33 +1,64 @@
 # Benchmarks
 
-Measured on 26 and 27 December 2026 with version 0.5.1, unless something else is said, on a laptop with an Intel Core Ultra 5 125U (14 threads), 30 GB of memory and Linux. The history is a real one, of 142 sessions and 3 GB. How older versions did is in this file [as of 0.5.0](https://github.com/dorukozgen/session-recall/blob/v0.5.0/docs/benchmarks.md).
+Measured on 26 and 27 December 2026 with version 0.5.1, unless something else is said. What 0.6.0 changed was measured again with it: which messages are noticed, and what is put in front of Claude. All of it was done on a laptop with an Intel Core Ultra 5 125U (14 threads), 30 GB of memory and Linux. The history is a real one, of 142 sessions and 3 GB. How older versions did is in this file [as of 0.5.0](https://github.com/dorukozgen/session-recall/blob/v0.5.0/docs/benchmarks.md).
 
 ## In short
 
 | | Claude Code alone | With session-recall |
 |---|---:|---:|
-| 24 questions about earlier work, real Claude | 1 right | **20 right** |
+| 36 questions about earlier work, real Claude | 1 right | **28 right** |
 | Three questions about which sessions there are, three times each | 2 of 9 right, 88 s | **9 of 9 right, 56 s** |
 | Five questions in the desktop app, with its session tools | 2 right, 1802 s | **5 right, 230 s** |
 | Search every session, tool output included | 7.4 s | **0.2 s** |
 
-It finds the right place for 83% to 94% of such questions. How often that is in front of Claude before it starts depends much on how they are asked: 38% to 85%. Otherwise Claude has to open the skill.
+It finds the right place for 83% to 94% of such questions. For 66% of the latest set it was in front of Claude before it started, where version 0.5.1 had 36%. Otherwise Claude has to open the skill.
 
 ## Finding what is meant
 
 Before a question can be answered, the right place has to be found. From the real history, exchanges were picked at random: a request and what Claude answered to it. Claude (Sonnet) read each and wrote the question that the same person would ask some weeks later, from memory and in their own words. Some name a thing, some only describe it, some are short and sloppy, and some ask for a figure or a decision. Most are in Turkish. Then the question was asked in a folder that has nothing to do with it.
 
-This was done twice, with 84 questions each, and nothing was changed because of either set:
+This was done three times, each time with exchanges that had not been used before. Every set was scored before anyone had read it:
 
-| | First set, 0.4.0 | Second set, 0.5.1 |
+| | First set, 0.4.0 | Second set, 0.5.1 | Third set, 0.5.1 | Third set, 0.6.0 |
+|---|---:|---:|---:|---:|
+| Questions | 84 | 84 | 112 | 112 |
+| The right exchange is shown | 94% | 83% | 87% | 87% |
+| It is among the first three | 71% | 65% | 68% | 68% |
+| It is the first | 40% | 43% | 48% | 47% |
+| The right session is shown | 99% | 81% | 90% | 90% |
+| The right exchange is in front of Claude before it starts | 85% | 38% | 36% | **66%** |
+| Something else is | | 14% | 8% | 12% |
+
+The writers of the second and the third set were asked to speak of the past in as many ways as people do, and in one of eight not at all. Many of these questions only have a verb in the past tense: "which pull request did that break", "what limit did we pick". Version 0.5.1 stayed silent then. How 0.6.0 tells them apart from questions about the work at hand is in the [design notes](design.md#questions-in-the-past-tense). Of the 23 questions of the third set that still get nothing, 15 have nothing in them that says they are about the past.
+
+In the middle of some other real conversation, 0.6.0 put the right exchange in front of Claude for 50% of the third set, and 0.5.1 for 35%.
+
+After the third set had been scored, an independent review of the code found mistakes, and correcting them changed how messages are recognised. The corrected version has 68% and 51% for this set, which had been read by then.
+
+### Questions about the work at hand
+
+A question in the past tense is also how one asks about what happened a minute ago, and then nothing should be brought up. To test that, 167 points in real conversations were picked at random. Claude (Sonnet) read what had been said last and wrote what the same person might type next about it, with a verb in the past tense: "why did the test fail", "where did you put it". 122 of them are questions. Each was sent at its point, with everything that came later cut off, in all sessions. All short messages that were really sent were sent once more in the same way.
+
+| Messages that get something | 0.5.1 | 0.6.0 |
 |---|---:|---:|
-| The right exchange is shown | 94% | 83% |
-| It is among the first three | 71% | 65% |
-| It is the first | 40% | 43% |
-| The right session is shown | 99% | 81% |
-| The right exchange is in front of Claude before it starts | 85% | 38% |
+| 167 about the work at hand | 11 | 12 |
+| 1,233 real ones | 28 | 30 |
 
-Version 0.4.0 does as well on the second set, so the difference is in the questions. The writer of the second one was asked to speak of the past in as many ways as people do, and in ten of them not at all. Many only have a verb in the past tense: "which pull request did that break", "what limit did we pick". That is how one asks about something that happened a minute ago as well, so the plugin stays silent, and Claude has to open the skill. For 48% of the second set nothing was put in front of it, and for 14% something else.
+So the new rule adds 1 of the 167 and 2 of the 1,233, and none of the three had a use for it. The other 11 have words that were known before, such as "demiştim" ("I had said"), which people also use for what they said a minute ago. Of the 30 real ones, 14 ask for the list of sessions. Of the other 16 at most 8 had no use for what they got, which is 0.6% of all messages.
+
+### Seven languages
+
+Claude (Sonnet) also wrote messages in English, Turkish, German, French, Spanish, Portuguese and Italian without knowing how this works: questions about earlier work that show it by nothing but the tense, and messages that ask nothing about the past, half of them made to be mistaken for it. The words were chosen by a first set. Two more, each by another writer, were scored before anyone had read them. All of them are in [`tests/messages.json`](../tests/messages.json).
+
+| | Ask about the past and are noticed | Do not and are taken for it |
+|---|---:|---:|
+| Second set, before the review | 102 of 112 | 5 of 140 |
+| Third set, after it | 102 of 112 | 1 of 168 |
+| All of these now, with what the misses taught | 488 of 504 | 3 of 446 |
+
+The review came in between. The reviewer knew the code and wrote sentences to provoke mistakes, and 46 of them were misunderstood: "what limit should we set", "qual è lo stato del deploy", "ne yazık ki düzelmedi". Since then the place of a word in its sentence counts, and not only its ending. All of these sentences are tests now.
+
+Being noticed only means that something is looked for. As the first message of a session in a real history, none of the 168 got anything. But 7 of 35 questions about the past of something else did, such as "when did python add the match statement".
 
 ## Answering a question
 
@@ -39,10 +70,14 @@ This is what counts in the end. Real Claude (Sonnet) was asked twelve questions 
 | time in total | 205 s | **158 s** |
 | Second set, 0.5.1: right answers | 0 of 12 | **9 of 12** |
 | time in total | 119 s | **105 s** |
+| Third set, 0.6.0: right answers | 0 of 12 | **8 of 12** |
+| time in total | 238 s | **105 s** |
 
-Alone, Claude nearly always said that it does not know. With the plugin it gave a wrong answer once in each set, and twice in the second it did not find anything. Where nothing had been put in front of it, in 4 of the last 12, it opened the skill by itself 3 times and was right each time.
+Alone, Claude nearly always said that it does not know. One such answer took 154 of the 238 seconds. With the plugin it gave a wrong answer once in each set.
 
-The answers to the second set were judged by another Claude that was not told which way they came about.
+The questions of the third set were also asked with 0.5.1, which had 7 of 12 right in 117 seconds. That is too close to tell the versions apart by the answers. What differs is how Claude got there. With 0.5.1 nothing had been put in front of it 8 times. Then it opened the skill 5 times and was right each time, and 3 times it did not and knew nothing. With 0.6.0 that happened 3 times, and Claude opened the skill once.
+
+The answers to the second and the third set were judged by another Claude that was not told which way they came about.
 
 ## Which sessions there are
 
@@ -163,6 +198,8 @@ Median times:
 | A message that asks for the sessions | 4 ms | 4 ms | 5 ms |
 | Any other message | 6 ms | 5 ms | 5 ms |
 
+With 0.6.0 any other message takes 0.1 to 0.2 ms longer than before, one of 500 characters with all seven languages in it 0.5 ms, and the worst that could be made up 4 ms. A question in the past tense is looked up like a message that points to earlier work. With words that are nearly everywhere, as in "why did the test fail", that takes 30 to 50 ms on the real history, also when nothing comes of it. Of the 1,233 real messages 61 are such questions.
+
 The first search looks at every line and builds the index. It was measured three times, each without an index and without a run to warm up. After that, only what is new is looked at. When there is more than 500 MB of that, a message does not wait for it: it is looked at in the background, and that message gets nothing.
 
 These times are with the files in the system's cache. With none of them there, as after a restart, a message that points to earlier work took 350 ms on the real history, `search` 330 ms and `search --tools` 1050 ms. When other programs need all of the memory it is the same: `search --tools` then took 0.7 to 3 s.
@@ -183,8 +220,9 @@ These times are with the files in the system's cache. With none of them there, a
 
 - It was measured by the author of session-recall, on one computer and with one person's history.
 - The questions for finding something were written by Claude, who had the exchange in front of it. People remember less, and mix things up.
-- Only Turkish and English were tried on real sessions. For German, French, Spanish, Portuguese and Italian there are only small tests.
-- Claude answered only 38 questions in full, most of them once.
+- Only Turkish and English were tried on real sessions. For German, French, Spanish, Portuguese and Italian there are only made-up messages.
+- What is looked for is found by its words. For 56 made-up exchanges in the seven languages, the questions were written on purpose in other words than the exchange. `recall` showed the right one for 35 of them, and 5 were in front of Claude before it started.
+- Claude answered only 50 questions in full, most of them once.
 - The time of an answer depends on how busy Anthropic's servers are. The runs with and without the plugin took turns, so that this affects both.
 - Claude Code's tools do things this program cannot, such as showing which sessions are running and sending them a message.
 - ARM, macOS and Windows have not been measured. The programs for macOS have never run on a real Mac: only their files were checked, and the script that starts them was tried with a stand-in for the system's own tools.
