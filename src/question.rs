@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 
 use crate::language::{Language, is_form_of, is_name};
+use crate::past;
 use crate::query::{can_hold, fold, is_unspaced, word_starts};
 
 // The numbers here and in `recall` are those that found the right exchange most
@@ -25,6 +26,8 @@ const MOST_TERMS: usize = 32;
 const SHORT_HISTORY: usize = 1000;
 /// Longer than this no word is one that has other forms.
 const LONGEST_WORD: usize = 40;
+/// Nobody looks for a longer word than this. It is pasted data.
+const LONGEST_TOPIC: usize = 200;
 /// How often one word is looked at in one text.
 const MOST_SPOTS: usize = 64;
 
@@ -46,6 +49,8 @@ struct Term {
     /// Whether it is a verb that says what was done: "saved" in "where was the
     /// video saved".
     is_deed: bool,
+    /// Whether it or another one like this is such a verb.
+    may_be_deed: bool,
 }
 
 /// Where a word of the topic is in a text.
@@ -67,15 +72,27 @@ impl Topic {
         let mut terms: Vec<Term> = Vec::new();
         // One line can be in another language than the next.
         for line in question.lines() {
-            let language = Language::of(line).unwrap_or(whole);
-            let deeds = language.tense.deeds(line);
+            let known = Language::of(line);
+            let language = known.unwrap_or(whole);
+            // Too little can tell the language and still be a question: "por qué falló".
+            let likely = known.map_or_else(|| Language::likely(line), |known| vec![known]);
+            let (mut verbs, mut one_of) = (HashSet::new(), HashSet::new());
+            for deeds in likely.iter().map(|one| one.tense.deeds(line)) {
+                verbs.extend(deeds.verbs);
+                one_of.extend(deeds.one_of);
+            }
             for piece in line.split_whitespace() {
-                let plain = fold(piece.trim_matches(|c: char| !c.is_alphanumeric()));
-                for word in words_of(piece, line, language) {
+                let whole = piece.trim_matches(|c: char| !c.is_alphanumeric());
+                // The verb can come after an apostrophe, but not in the name of a file.
+                let parts = whole.split(['\'', '’']).filter(|_| !past::is_name(whole));
+                let parts: Vec<String> = parts.map(fold).collect();
+                let is_in = |list: &HashSet<String>| parts.iter().any(|part| list.contains(part));
+                for word in words_of(piece, line, language, &likely) {
                     let is_new = terms.iter().all(|term| term.word != word);
                     if is_new && terms.len() < MOST_TERMS {
                         let mut term = Term::new(word, language);
-                        term.is_deed = deeds.contains(&plain);
+                        term.is_deed = is_in(&verbs);
+                        term.may_be_deed = is_in(&one_of);
                         terms.push(term);
                     }
                 }
@@ -145,9 +162,15 @@ impl Topic {
             .iter()
             .zip(&weights.0)
             .zip(held.iter().zip(&said));
-        let news = terms.filter(|((term, _), _)| !term.is_deed);
-        news.map(|((_, weight), (held, said))| weight * (held - said).max(0.0))
-            .sum()
+        let (mut news, mut verb) = (0.0, 0.0_f64);
+        for ((term, weight), (held, said)) in terms.filter(|((term, _), _)| !term.is_deed) {
+            let new = weight * (held - said).max(0.0);
+            news += new;
+            if term.may_be_deed {
+                verb = verb.max(new);
+            }
+        }
+        news - verb
     }
 
     /// The words that are in none of the texts with these spots.
@@ -162,7 +185,8 @@ impl Topic {
 }
 
 /// Takes the words out of a piece of a question that say what it is about, folded.
-fn words_of(piece: &str, line: &str, language: &Language) -> Vec<String> {
+/// Those that say nothing in any of the `likely` languages are left out.
+fn words_of(piece: &str, line: &str, language: &Language, likely: &[&Language]) -> Vec<String> {
     let is_sign = |c: char| !c.is_alphanumeric();
     // These can make a name of a letter: "C++", "F#".
     let is_sign_but_name = |c: char| is_sign(c) && c != '+' && c != '#';
@@ -171,12 +195,16 @@ fn words_of(piece: &str, line: &str, language: &Language) -> Vec<String> {
     // else a word that says nothing, as in "l'utente".
     let piece = match piece.split_once(['\'', '’']) {
         Some((before, after)) if language.joins && language.is_common(&fold(before)) => after,
+        Some((before, after)) if is_one_name(before, after) => after,
         Some((before, _)) => before,
         None => piece,
     };
     let piece = piece.trim_matches(is_sign_but_name);
     let is_name = is_name(piece, line);
-    let is_common = |word: &str| !is_name && language.is_common(word);
+    // A word on its own is what somebody looks for: "CI".
+    let is_alone = line.split_whitespace().nth(1).is_none();
+    let is_in_another = |word: &str| !is_alone && likely.iter().any(|one| one.is_common(word));
+    let is_common = |word: &str| !is_name && (language.is_common(word) || is_in_another(word));
     let folded = fold(piece);
     let word = if is_name || is_common(&folded) {
         &folded
@@ -195,8 +223,16 @@ fn words_of(piece: &str, line: &str, language: &Language) -> Vec<String> {
     let says_nothing = language.joins && parts.iter().all(|part| is_common(part));
     let whole = (!says_nothing).then_some(word);
     let words = whole.into_iter().chain(parts);
-    let words = words.filter(|word| word.chars().nth(1).is_some() && !is_common(word));
+    let is_word = |word: &str| word.chars().nth(1).is_some() && word.len() <= LONGEST_TOPIC;
+    let words = words.filter(|word| is_word(word) && !is_common(word));
     words.map(str::to_owned).collect()
+}
+
+/// Whether a letter belongs to what comes after its apostrophe, as in "O'Reilly"
+/// and "d'angelo". In "X'te" and "I'm" that is only an ending.
+fn is_one_name(before: &str, after: &str) -> bool {
+    let is_letter = before.chars().nth(1).is_none() && before.chars().all(char::is_alphabetic);
+    is_letter && (after.starts_with(char::is_uppercase) || after.chars().nth(4).is_some())
 }
 
 /// Cuts up text in a script without spaces, where nothing shows the words. Two
@@ -237,6 +273,7 @@ impl Term {
             word,
             language,
             is_deed: false,
+            may_be_deed: false,
         }
     }
 
@@ -399,6 +436,11 @@ mod tests {
             ("hani login'i düzeltiyorduk ya", &["login", "duzelt"]),
             ("kupon konusunu hatırlıyor musun", &["kupon", "konusunu"]),
             ("geçen chat'te git için ne konuşmuştuk", &["git"]),
+            // A letter with an apostrophe can be the beginning of a name.
+            ("what did we decide about O'Reilly", &["reilly"]),
+            ("o’reilly faturası ne olmuştu", &["reilly", "faturasi"]),
+            ("did we ask D'Arcy or L'Oréal", &["arcy", "oreal"]),
+            ("X'te ve 5'incisinde hangi afiş vardı", &["afis"]),
             // Words that ask are no topic either.
             (
                 "combien de lignes et lequel des imports",
@@ -426,8 +468,22 @@ mod tests {
         assert_eq!(words("let's continue where we left off"), nothing);
         assert_eq!(words("kaldığımız yerden devam edelim"), nothing);
         assert_eq!(words("?! ... a b"), nothing);
+        assert_eq!(words(&"QWxhZGRpbjpv".repeat(20)), nothing);
         assert_eq!(words("geçen chat'te ne konuşmuştuk"), nothing);
         assert_eq!(words("what were we working on last time?"), nothing);
+    }
+
+    #[test]
+    fn a_verb_in_the_name_of_a_file_is_a_topic() {
+        let deeds = |question: &str| -> Vec<String> {
+            let terms = Topic::of(question).unwrap().terms.into_iter();
+            let deeds = terms.filter(|term| term.is_deed || term.may_be_deed);
+            deeds.map(|term| term.word).collect()
+        };
+        assert_eq!(deeds("where did you put saved.json"), ["put"]);
+        assert_eq!(deeds("which rows were saved in saved.json"), ["saved"]);
+        assert_eq!(deeds("why did you not serialize the cart"), ["serialize"]);
+        assert_eq!(deeds("neden updated_at alanını kaldırdık"), ["kaldirdik"]);
     }
 
     #[test]

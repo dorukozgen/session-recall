@@ -222,7 +222,7 @@ const ENGLISH_WORDS: &str = "\
     thats the their them then there these they thing things think this those thought time to told \
     too tried try up us use used ve very want was wasn wasnt we week were weren what whats when \
     where which while who whom whos whose why will with won work worked working would wouldn yes \
-    yesterday yet you your";
+    yesterday yet you your wrong";
 
 const TURKISH_WORDS: &str = "\
     ac acaba al ama ancak artik asil at az bahset bak bana baska bazi belki ben bence beni benim \
@@ -244,7 +244,7 @@ const TURKISH_WORDS: &str = "\
     oturumun oyle peki sadece sana sec secmis secti sectik sefer sen senin sey seyi seyler simdi \
     sira sirada sohbet son sonra sor soyl soyle su sunu tamam tane tanesi tekrar tum tut ugras \
     ugrastik ustunde uzerinde var vardi varmis ve ver veya ya yani yap yapalim yaptigimiz yaptik \
-    yaz yer yerde yerden yeri yine yok yoktu zaman zaten";
+    yaz yer yerde yerden yeri yine yok yoktu zaman zaten ters";
 
 /// In Turkish a word seldom comes without an ending, and often with several.
 const TURKISH_ENDINGS: &str = "\
@@ -285,7 +285,7 @@ const GERMAN_WORDS: &str = "\
     war waren warum was weiter weitermachen weißt welche welchem welchen welcher welches wem wen \
     wenn wer werden weshalb wessen weswegen wie wieder wieso wir wird wo woche wodurch wofur \
     woher wohin wollen wollte wollten womit woran worauf worden woruber wovon wozu wurde wurden \
-    zu zuletzt zum zur zuruck zwischen";
+    zu zuletzt zum zur zuruck zwischen schief";
 
 const FRENCH_WORDS: &str = "\
     a ai alors apres as au aucun aujourd aussi autre autres aux avaient avais avait avant avec \
@@ -332,7 +332,7 @@ const PORTUGUESE_WORDS: &str = "\
     quais qual quando quanta quantas quanto quantos que quem quero respeito sabe se seja sem \
     semana sempre ser sessao sessoes seu seus sim so sobre sua suas tal tambem tao te tem temos \
     tenho ter teu tinha tinhamos todos trabalhamos trabalhando trabalhavamos tu tudo ultima \
-    ultimas ultimo ultimos um uma vai vamos ver vez vimos voce voces";
+    ultimas ultimo ultimos um uma vai vamos ver vez vimos voce voces errado";
 
 const ITALIAN_WORDS: &str = "\
     a abbiamo ad adesso ai al alcune alcuni all alla alle allo allora altra altre altri altro \
@@ -350,7 +350,7 @@ const ITALIAN_WORDS: &str = "\
     scorsa scorse scorso se sei sempre senza sessione sessioni settimana si sia siamo solo sono \
     sopra sta stata stavamo stavo stesso su sua sue sugli sui sul sull sulla sulle suo te ti tra \
     tu tua tuo tutti tutto ultima ultime ultimi ultimo un una uno va vi via voi volta volte \
-    vorrei";
+    vorrei storto";
 
 #[cfg(test)]
 mod tests {

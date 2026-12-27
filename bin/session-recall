@@ -151,7 +151,8 @@ clear_old() {
 # was asleep for an hour, another one can have taken over.
 is_mine() {
     owner=
-    read -r owner 2>/dev/null <"$lock" || :
+    # Only a file has an end for sure.
+    [ ! -f "$lock" ] || read -r owner 2>/dev/null <"$lock" || :
     [ "$owner" = $$ ]
 }
 clean_up() {

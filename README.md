@@ -175,13 +175,13 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 
 | | Claude Code alone | With session-recall |
 |---|---:|---:|
-| 36 questions about earlier work | 1 right, 562 s | **28 right, 368 s** |
+| 48 questions about earlier work | 1 right, 669 s | **37 right, 453 s** |
 | Five more in the desktop app, with its session tools | 2 right, 1802 s | **5 right, 230 s** |
-| Three about which sessions there are, three times each | 2 of 9 right, 88 s | **9 of 9 right, 56 s** |
+| Three about which sessions there are, three times each | 3 of 9 right, 84 s | **9 of 9 right, 51 s** |
 | Search every session, tool output included | 7.4 s | **0.2 s** |
 | List the sessions with a command | 39 ms | 39 ms |
 
-Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The 36 were picked from those with an answer that can be checked. For the latest 112 questions, the right place was found for 87%. For 66% it was in front of Claude before it started, and otherwise Claude had to look for itself. Questions about the work at hand are asked in the same way: of 167 such messages 12 brought something up that was not needed.
+Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The 48 are twelve from each of four sets, picked from those with an answer that can be checked. The first were asked with version 0.4.0 and the latest with 0.6.0. For the latest 112 questions, the right place was found for 92%. For 80% it was in front of Claude before it started, and otherwise Claude had to look for itself. Questions about the work at hand are asked in the same way: of 167 such messages 12 brought something up that was not needed.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 
