@@ -1904,8 +1904,11 @@ fn a_verb_brings_nothing_up_where_only_the_work_at_hand_is_meant() {
         assert_eq!(home.send(AT_WORK, text), "", "{text}");
     }
     // At the start of a session it can only mean the earlier one.
-    let out = home.send("new", "why did the test fail");
-    assert!(out.contains("a1000000"), "{out}");
+    // There a noun after "did" is enough, when the verb is a usual one.
+    for text in ["why did the test fail", "how did the upload go"] {
+        let out = home.send("new", text);
+        assert!(out.contains("a1000000"), "{text}: {out}");
+    }
     // Two new words are more than a verb.
     let out = home.send(AT_WORK, "why did the bucket upload fail");
     assert!(out.contains("a1000000"), "{out}");

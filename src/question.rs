@@ -26,6 +26,8 @@ const MOST_TERMS: usize = 32;
 const SHORT_HISTORY: usize = 1000;
 /// Longer than this no word is one that has other forms.
 const LONGEST_WORD: usize = 40;
+/// Nobody looks for a longer word than this. It is pasted data.
+const LONGEST_TOPIC: usize = 200;
 /// How often one word is looked at in one text.
 const MOST_SPOTS: usize = 64;
 
@@ -215,7 +217,8 @@ fn words_of(piece: &str, line: &str, language: &Language, likely: &[&Language]) 
     let says_nothing = language.joins && parts.iter().all(|part| is_common(part));
     let whole = (!says_nothing).then_some(word);
     let words = whole.into_iter().chain(parts);
-    let words = words.filter(|word| word.chars().nth(1).is_some() && !is_common(word));
+    let is_word = |word: &str| word.chars().nth(1).is_some() && word.len() <= LONGEST_TOPIC;
+    let words = words.filter(|word| is_word(word) && !is_common(word));
     words.map(str::to_owned).collect()
 }
 
@@ -459,6 +462,7 @@ mod tests {
         assert_eq!(words("let's continue where we left off"), nothing);
         assert_eq!(words("kaldığımız yerden devam edelim"), nothing);
         assert_eq!(words("?! ... a b"), nothing);
+        assert_eq!(words(&"QWxhZGRpbjpv".repeat(20)), nothing);
         assert_eq!(words("geçen chat'te ne konuşmuştuk"), nothing);
         assert_eq!(words("what were we working on last time?"), nothing);
     }

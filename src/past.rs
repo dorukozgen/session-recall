@@ -185,6 +185,8 @@ pub(crate) struct Tense {
     rules_out: &'static str,
     /// With one of these after it, a word asks wherever it is: "what limit did".
     inverts: &'static str,
+    /// The most usual verbs in the form they have there: "how did the test end".
+    usual: &'static str,
     /// Verbs that ask about now, whatever comes later: "how do i undo what was".
     present: &'static str,
     /// Verbs that begin a question for yes or no: "did it finish".
@@ -269,6 +271,7 @@ const NOTHING: Tense = Tense {
     forgets: "",
     rules_out: "",
     inverts: "",
+    usual: "",
     present: "",
     begins: "",
     whether: "",
@@ -332,10 +335,18 @@ impl Tense {
                 .words
                 .iter()
                 .position(|word| word.is_in(self.inverts));
-            let is_open = |helps: &usize| times[helps + 1..].iter().all(|time| *time == Time::None);
-            let after = helps.filter(is_open).map_or(usize::MAX, |helps| helps + 1);
+            let after = helps.map_or(usize::MAX, |helps| helps + 1);
+            // "How did the migration go", but not "why did the build fail".
+            let is_usual = |at: usize| {
+                let is_article = at > 0 && clause.words[at - 1].is_in(self.articles);
+                at >= after && clause.words[at].is_in(self.usual) && !is_article
+            };
+            let usual: Vec<bool> = (0..times.len()).map(is_usual).collect();
+            let is_known =
+                (0..times.len()).any(|at| at >= after && (usual[at] || times[at] != Time::None));
+            let after = if is_known { usize::MAX } else { after };
             for (at, (word, time)) in clause.words.into_iter().zip(times).enumerate() {
-                if time != Time::None {
+                if time != Time::None || usual[at] {
                     deeds.verbs.push(word.plain);
                 } else if at >= after {
                     deeds.one_of.push(word.plain);
@@ -407,7 +418,9 @@ impl Tense {
         // "You did run it" has who did it before the verb.
         let is_told = words[..first].iter().any(|word| word.is_in(self.subjects));
         let begins = is_there(words, first, self.begins) && !is_told;
-        let is_other = self.is_question_word(&words[first]) || self.is_phrase(words, first);
+        let is_other = self.is_question_word(&words[first])
+            || !clause.is_question && self.is_phrase(words, first) && !has_past(first + 1)
+            || words.iter().any(|word| word.is_in(self.rules_out));
         let is_condition = is_there(words, first, self.until);
         // "I tried it with 20 or 22" tells something, "did I keep it or not" does not.
         let is_choice = |at: usize| {
@@ -428,10 +441,20 @@ impl Tense {
     /// Where a question can begin: after "so" and "can you tell me", and after "i
     /// forgot" and the like.
     fn first(&self, words: &[Word]) -> Option<usize> {
-        let first = (0..words.len()).find(|&at| !is_there(words, at, self.fillers))?;
+        let mut first = (0..words.len()).find(|&at| !is_there(words, at, self.fillers))?;
+        let asks = |at: usize| {
+            words
+                .get(at)
+                .is_some_and(|word| self.is_question_word(word))
+        };
+        // "When and why did we drop it"
+        while asks(first) && asks(first + 2) && words[first + 1].is_in(AND) {
+            first += 2;
+        }
+        // "I remember that" asks nothing.
         let asks = self.forgot(words).and_then(|forgot| {
             let mut close = (forgot + 1..words.len()).take(FAR);
-            close.find(|&at| self.is_question_word(&words[at]))
+            close.find(|&at| self.is_question_word(&words[at]) && !words[at].is_in("=que =qu =che"))
         });
         Some(asks.unwrap_or(first))
     }
@@ -478,8 +501,13 @@ impl Tense {
                 clause.after == Some(',') && !clause.is_question && self.is_like(words, at);
             return (!is_like && !self.names_a_thing(words, at, times)).then_some(asked);
         }
-        // "C'était quoi" and "ils ont répondu quoi" ask wherever it is.
-        if word.is("quoi") {
+        // "C'était quoi" and "ils ont répondu quoi" ask wherever it is, and in French and
+        // the like other words do at the end: "ça a planté pourquoi".
+        let is_over = times[..at].contains(&Time::Past);
+        let is_last = at + 1 == all && is_over && self.inverts.is_empty();
+        let is_told =
+            self.tells(&words[..at]) && words[..at].iter().any(|word| word.is_in(FOUND_OUT));
+        if word.is("quoi") || is_last && !is_told {
             return Some(0..all);
         }
         if word.is_in(self.asks) {
@@ -490,16 +518,40 @@ impl Tense {
                 times[at] != Time::None || lists.iter().any(|list| words[at].is_in(list))
             };
             let is_open = !(at + 1..all).any(is_verb);
-            let is_told = self.tells(&words[..at]);
-            let is_command = words[..at].iter().any(|word| word.is_in(COMMANDS));
+
+            // "Trouve" is one, and "trouvé" is not.
+            let is_command =
+                |before: usize| times[before] == Time::None && words[before].is_in(COMMANDS);
+            let is_command = (0..at).any(is_command);
             return if clause.is_question && !is_command {
                 Some(if is_open { 0..all } else { asked })
             } else {
-                let is_over = times[..at].contains(&Time::Past);
                 // "El script que me diste cuál era" has it at the end.
                 let is_end = at + 2 == all && times[at + 1] == Time::Past;
-                (!is_told && (is_end || is_open && is_over)).then_some(0..all)
+                // "En staging qué versión pusimos" begins with what it is about.
+                // But not "au moment où" and "la branche sur laquelle".
+                let is_topic = (words[0].is_in(BEFORE_A_TOPIC) || words[0].is_in(self.articles))
+                    && at <= first + 5
+                    && !is_over
+                    && !word.is_in("où lequel laquelle lesquels lesquelles");
+                if is_command || is_told {
+                    None
+                } else if is_topic {
+                    Some(asked)
+                } else {
+                    (is_end || is_open && is_over).then_some(0..all)
+                }
             };
+        }
+        // "Lo script di backup dove l'abbiamo messo" ends with the verb. But "la página de
+        // onde veio" names a page.
+        let is_thing =
+            |at: usize| words[at].is_in(self.articles) || words[at].is_in(BEFORE_A_TOPIC);
+        let ends = times.last().is_some_and(|time| *time != Time::None);
+        let is_part = at > 0 && words[at - 1].is_in("de da di do");
+        let is_named = is_thing(0) && !is_over && !is_part;
+        if word.is_in(self.asks_how) && !self.ends_with_verb && is_named && ends {
+            return Some(at..all);
         }
         // English shows by the order of its words that "when did we drop it" asks. In
         // the others "when we dropped it" is a question if there is nothing else. But
@@ -513,17 +565,14 @@ impl Tense {
         let is_open = self.inverts.is_empty() && is_all && (!is_thing || is_all_said);
         let is_only = || times.iter().filter(|time| **time != Time::None).count() == 1;
         let is_marked = clause.is_question || is_open && is_only();
-        // "On a supprimé la table quand"
-        let is_last = at + 1 == all && times[..at].contains(&Time::Past);
-        let is_asking = is_mostly_other
-            && (is_there(words, at + 1, self.begins) || at == first && is_marked || is_last);
-        is_asking.then_some(if is_last { 0..all } else { asked })
+        let is_asking =
+            is_mostly_other && (is_there(words, at + 1, self.begins) || at == first && is_marked);
+        is_asking.then_some(asked)
     }
 
     /// Where the part of a clause ends that a word asks about: where a condition or
     /// another question begins.
     fn end(&self, words: &[Word], at: usize) -> usize {
-        const AND: &str = "and und et y e ed ve";
         let is_how = words[at].is_in(self.asks_how);
         let asks = |at: usize| {
             words
@@ -534,8 +583,8 @@ impl Tense {
             is_there(words, next, self.until)
                 || words[next].is_in(AND) && asks(next + 1)
                 // "Cómo veo quién cambió esto" asks how to see it. But "comment est-ce
-                // qu'on a" is one question.
-                || is_how && next > at + 1 && asks(next) && !words[next - 1].is("ce")
+                // qu'on a" and "cómo es que se" are one question.
+                || is_how && next > at + 1 && asks(next) && !words[next - 1].is_in("ce es é è")
         };
         let end = (at + 1..words.len()).find(|&next| ends(next));
         end.unwrap_or(words.len())
@@ -564,9 +613,10 @@ impl Tense {
     /// Whether a word that can mean "as" does so: "como te dije, no lo toques" and
     /// "como el build falló, mira los logs".
     fn is_like(&self, words: &[Word], at: usize) -> bool {
-        let is_thing = words
-            .get(at + 1)
-            .is_some_and(|next| next.is_in(self.articles));
+        let is_thing = !self.ends_with_verb
+            && words
+                .get(at + 1)
+                .is_some_and(|next| next.is_in(self.articles));
         words[at].is_in(self.like) && (is_thing || words.iter().any(|word| word.is_in(SAID)))
     }
 
@@ -660,7 +710,19 @@ impl Tense {
         let after = words.iter().enumerate().skip(asks + 1).take(FAR);
         let mut after = after.take_while(|(_, word)| !word.is_in(self.subjects));
         let verb = after.find(|(_, word)| word.is_in(self.inverts));
-        verb.is_some_and(|(at, _)| at > asks + 1 || !words[asks].is_in("who which"))
+        let is_helped =
+            verb.is_some_and(|(at, _)| at > asks + 1 || !words[asks].is_in("who which"));
+        // "In the old project how was it done"
+        let next = words.get(asks + 1);
+        let is_was = words[asks].is_in("how why where when")
+            && !self.inverts.is_empty()
+            && next.is_some_and(|next| next.is_in("was were wasnt werent"));
+        // "Beim Checkout welchen Anbieter haben wir genommen"
+        let is_finite = |word: &Word| word.is_in(self.have) || word.is_in(self.be);
+        let mut pairs = words[asks + 1..].windows(2).take(3);
+        let is_german = self.ends_with_verb
+            && pairs.any(|pair| is_finite(&pair[0]) && pair[1].is_in(self.subjects));
+        is_helped || is_was || is_german
     }
 
     /// The time that each word of a clause tells.
@@ -713,12 +775,16 @@ impl Tense {
     /// how a thing is, as in "which scheduled jobs".
     fn is_noun(&self, words: &[Word], at: usize) -> bool {
         let word = &words[at];
-        let close = &words[at.saturating_sub(2)..at];
-        let is_noun =
-            word.is_in(self.nouns) && close.iter().any(|before| before.is_in(self.articles));
-        let is_determined = close
-            .last()
-            .is_some_and(|last| last.is_in(self.determiners));
+        let is_article = |before: usize| {
+            let article = at.checked_sub(before).map(|article| &words[article]);
+            article.is_some_and(|word| word.is_in(self.articles))
+        };
+        // "Was ist der aktuelle Stand" has another verb. "Wo der Fehler lag" has none.
+        let is_verb = |word: &Word| word.is_in(self.be) || word.is_in(self.have);
+        let has_verb = words[..at].iter().any(is_verb);
+        let is_noun = word.is_in(self.nouns) && (is_article(1) || is_article(2) && has_verb);
+        let last = at.checked_sub(1).map(|last| &words[last]);
+        let is_determined = last.is_some_and(|last| last.is_in(self.determiners));
         let lists = [
             self.articles,
             self.fillers,
@@ -741,7 +807,9 @@ impl Tense {
         let is_article =
             |word: &Word| word.is_in(self.articles) || word.plain.chars().all(char::is_numeric);
         // "Wer hat das entfernt" and "auf 30 gesetzt" have them before a verb as well.
-        if !self.ends_with_verb && last.is_some_and(is_article) {
+        let is_of_many = at + 1 == words.len()
+            && last.is_some_and(|last| last.plain.chars().all(char::is_numeric));
+        if !self.ends_with_verb && last.is_some_and(is_article) && !is_of_many {
             return false;
         }
         let is_participle = word.is_in(self.participles) || (self.participle)(&word.plain);
@@ -769,7 +837,9 @@ impl Tense {
                     .iter()
                     .any(|word| is_article(word) || is_other(word))
         };
-        let is_there = |from: usize| from > 0 && words[from - 1].is("y") && words[from].is("a");
+        let is_there = |from: usize| {
+            from > 0 && words[from - 1].is("y") && words[from].is("a") && !word.is("eu")
+        };
         // "Warum wir das entfernt haben" has the other verb after it.
         let next = words.get(at + 1).filter(|_| self.ends_with_verb);
         let is_with = |list: &str| {
@@ -801,6 +871,9 @@ impl Tense {
     }
 }
 
+/// "É" and "è" are verbs.
+const AND: &str = "and und et y =e ed ve";
+
 /// Whether a list has a word of a clause, together with the next one where the
 /// list has two with a plus sign between them.
 fn is_there(words: &[Word], at: usize, list: &str) -> bool {
@@ -816,16 +889,23 @@ fn is_there(words: &[Word], at: usize, list: &str) -> bool {
 const SAID: &str = "dije dijo dijiste dijimos dicho comente comentaste comentamos mencione mencionaste \
     acordamos quedamos hablamos sugeriste propusiste pediste disse disseste dissemos dito falei falou \
     falamos falaste comentei comentou mencionei combinamos combinado sugeriu pediu propos detto dicevo \
-    dicevi disse accennato menzionato concordato suggerito proposto chiesto";
+    dicevi disse accennato menzionato concordato suggerito proposto chiesto \
+    gesagt vorgeschlagen besprochen erwahnt beschrieben vereinbart geschrieben gewunscht empfohlen";
+/// Who found something out does not ask for it: "ya encontré por qué fallaba".
+const FOUND_OUT: &str = "encontre encontramos entendi entiendo descubri descubrimos vi vimos sé averigue \
+    descobri descobrimos achei sei trouvé trouve compris vu sais trovato capito scoperto visto so";
+/// With one of these a question can name what it is about before it asks.
+const BEFORE_A_TOPIC: &str = "en em in nel nella nello sul sulla dans sur pour per para pra por con \
+    com avec del de do da dal no na al ao au du sobre";
 /// Words that can stand before any verb and say nothing about who or what.
-const ADVERBS: &str = "also then now still already just really actually finally probably maybe only \
+const ADVERBS: &str = "first last also then now still already just really actually finally probably maybe only \
     again even once later d ailleurs tra l altro ya ja gia deja";
 
 /// These want something shown, not told: "montre moi quels tests ont échoué".
 const COMMANDS: &str = "montre montrez montrer affiche afficher liste lister trouve trouver \
     explique expliquer verifie verifier regarde regarder muestrame muestra mostrar lista listar \
     busca buscar explicame explicar revisa revisar mira mirar comprueba averigua ensename mostra \
-    mostre explica verifica verificar olha veja fammi elenca trova spiegami controlla cerca guarda \
+    mostre explica verifica verificar ver vedere voir olha veja fammi elenca trova spiegami controlla cerca guarda \
     vedi";
 /// In Turkish they come last.
 const COMMANDS_AT_THE_END: &str = "goster gosterir listele bul bak yaz duzelt anlat acikla incele \
@@ -838,9 +918,15 @@ pub(crate) static ENGLISH: Tense = Tense {
     fillers: "so and ok okay hey hi well btw also then wait sorry now or for in on at to from by \
         with about of under over after before since until tell me remind us say again quick \
         question please pls just could can would you know do+you do+u i+wanted wanted+to i+was \
-        was+wondering wondering the+end end",
+        was+wondering wondering the+end end i+need need+to",
     forgets: "forgot forget idea remember recall unsure",
+    rules_out: "mean",
     inverts: "did didnt didn",
+    usual: "say go do get take make come run work happen end look need want give find tell ask \
+        try keep leave put set show start stop break fail change cause cost return choose decide \
+        pick drop add remove fix move build ship deploy merge push use turn lose become write \
+        read send pay mean land finish crash hang pass skip miss catch solve handle think call \
+        name replace switch land grow last",
     present: "do does dont doesnt don doesn can cant cannot could should shall will wont would \
         may might must happens",
     begins: "did didnt didn was wasnt wasn were werent weren had hadnt hadn",
@@ -879,7 +965,6 @@ pub(crate) static ENGLISH: Tense = Tense {
         "had an",
         "had some",
         "did some",
-        "did you mean",
         "*from what",
     ],
     now_before: "be being if to",
@@ -955,11 +1040,13 @@ pub(crate) static GERMAN: Tense = Tense {
     asks_in_front: "was wer wen wem wessen wie wieviel* warum wieso weshalb weswegen wann wo \
         woran worauf wodurch wofur womit woruber wozu wovon woher wohin welche*",
     asks_how: "wie",
+    like: "wie",
     fillers: "und also ok okay hey hi na sag mal sagmal mir bitte auf in an bei mit fur von zu \
         aus uber um unter seit bis ab wegen nach gegen durch eigentlich nochmal kannst du sagen \
         weißt noch ich+wollte wollte+wissen wollte+fragen wollte+nur wollte+mal nur wissen fragen \
         am+ende ende",
-    forgets: "vergessen ahnung erinner* fällt entfallen weiß+nicht weiss+nicht",
+    forgets: "vergessen ahnung erinner* entfallen weiß+nicht weiss+nicht fällt+mir fällt+nicht \
+        fällt+gerade",
     begins: "hat hast haben habt war waren warst ist sind bist =hatte =hatten =hattest =wurde \
         =wurden habe+ich hab+ich bin+ich gab gabs",
     past: "war waren warst wart wars gab gabs ging gingen kam kamen lag lagen lags stand standen \
@@ -982,7 +1069,7 @@ pub(crate) static GERMAN: Tense = Tense {
     reach: 40,
     subjects: "ich du wir ihr er sie es man",
     but: "but aber weil",
-    until: "wenn falls obwohl ob dass sobald solange bevor nachdem wahrend",
+    until: "wenn falls obwohl ob dass sobald solange bevor nachdem",
     ends_with_verb: true,
     phrases: &[
         "haben den",
@@ -990,11 +1077,6 @@ pub(crate) static GERMAN: Tense = Tense {
         "haben das",
         "haben einen",
         "haben es",
-        "wie ich",
-        "wie du",
-        "wie wir",
-        "wie ihr",
-        "wie man",
         "wie gesagt",
         "wie besprochen",
         "wie vereinbart",
@@ -1040,8 +1122,9 @@ pub(crate) static FRENCH: Tense = Tense {
     asks_how: "comment",
     fillers: "et alors du coup dis donc au fait euh bon ok hey salut en de d a pour par sur dans \
         avec depuis jusqu c est moi tu peux me dire sais pouvez vous je+voulais voulais savoir te \
-        demander juste bout final finalement",
-    forgets: "oublié oublie rappelle souviens sais+plus sais+pas",
+        demander juste bout final finalement pourrais pourriez voudrais ai+besoin besoin \
+        je+voudrais j+aimerais",
+    forgets: "rappelle souviens sais+plus sais+pas =oublié ai+oublie rappelles",
     or: "=ou",
     tells: "j+ai",
     past: "etait etaient etais etions avait avaient avais avions aviez faisais utilisais voulais \
@@ -1103,10 +1186,11 @@ pub(crate) static SPANISH: Tense = Tense {
         pq xq",
     asks_seldom: "cuando",
     fillers: "y entonces oye ok vale bueno en de del a al para por con sobre desde hasta segun \
-        dime me puedes decir decirme sabes partir queria saber preguntar* final",
-    forgets: "recuerdo acuerdo olvid*",
+        dime me puedes decir decirme sabes partir queria saber preguntar* final necesito+saber \
+        podria podrias gustaria",
+    forgets: "recuerdo acuerdo olvidé olvidó olvide olvido olvidado olvidamos",
     or: "o",
-    tells: "he yo hice puse *é *í",
+    tells: "he yo hice puse *é *í descubrimos encontramos vimos",
     past: "*ó *aste *iste *aron *ieron *eron *aba *abas *abamos *aban fue fueron fui fuiste hizo \
         hice hicieron dijo dije dijeron puso puse pusieron tuvo tuve tuvieron estuvo estuve pudo \
         pude quiso quise supo vino trajo hubo dio vio era eran eras eramos habia habian habias \
@@ -1116,7 +1200,8 @@ pub(crate) static SPANISH: Tense = Tense {
         leia* *é *í *dujo *puso *tuvo *hizo *dijo *ía *ías *ían *íamos sugeria preferia requeria \
         referia resolvimos movimos pusimos hicimos tuvimos dijimos vimos perdimos metimos \
         rompimos corrimos fuimos vendimos estuvimos quería querías querían corría corrían ocurría \
-        abría abrían cubría sugería prefería requería requerían refería di",
+        abría abrían cubría sugería prefería requería requerían refería di escribio subio salio \
+        pidio perdio abrio movio cayo",
     nouns: "paso fallo arreglo costo",
     not_past: "existe insiste consiste resiste persiste asiste triste chiste contraste desgaste \
         graba acaba vamos estamos damos hagamos necesitamos ultimos proximos minimos maximos \
@@ -1176,10 +1261,11 @@ pub(crate) static PORTUGUESE: Tense = Tense {
     asks_in_front: "que como quem onde porque pq oq",
     asks_seldom: "quando",
     fillers: "e entao ok oi em de do da no na o a ao pra para por com sobre desde ate me diz pode \
-        podes dizer voce sabe eu+queria queria saber perguntar gostaria fala conta final",
+        podes dizer voce sabe eu+queria queria saber perguntar gostaria fala conta final \
+        preciso+saber poderia poderias",
     forgets: "esqueci lembro",
     or: "ou",
-    tells: "eu fiz *ei",
+    tells: "eu fiz *ei descobri descobrimos entendi vi",
     past: "*ou *iu *ceu *veu *rreu *ndeu *rdeu *lheu leu deu *ei *aram *eram *iram *aste *iste \
         *ava *avam *avas *avamos foi foram fui fomos fez fiz fizemos fizeste disse dissemos \
         disseste teve tive tivemos pôs pus pusemos veio era eram eramos havia haviam tinha* \
@@ -1226,7 +1312,8 @@ pub(crate) static ITALIAN: Tense = Tense {
     asks_seldom: "quando",
     asks_how: "come dove",
     fillers: "e allora ok senti di da a in con su per tra fra dal nel sul dimmi mi dici puoi \
-        dirmi sai volevo sapere chiedere chiederti alla fine",
+        dirmi sai volevo sapere chiedere chiederti alla fine dire sapresti devo+sapere vorrei \
+        potresti ricordi",
     forgets: "dimenticato dimenticata ricordo",
     or: "o oppure",
     tells: "ho io avevo",
@@ -1256,7 +1343,8 @@ pub(crate) static ITALIAN: Tense = Tense {
         sparita costato durato finito finita passato passata passati arrivati fallito fallita \
         falliti crashato scaduto scaduta morto morta finiti finite andate venute arrivate partite \
         cadute rimaste salite salite scese saliti scesi nati nate diventati diventate spariti \
-        sparite passate fallite scaduti scadute morti morte",
+        sparite passate fallite scaduti scadute morti morte durata durati durate costata costati \
+        costate",
     be: "è sono sei siamo",
     reflexive: "si mi ti ci vi",
     between: "gia mai poi anche appena sempre ancora solo proprio piu davvero subito quasi pure \
@@ -1439,7 +1527,10 @@ mod tests {
         for (line, expected) in [
             // After "did" the verb has its basic form.
             ("where did you save the video", &["did", "save"][..]),
-            ("why did the last test fail", &["did"]),
+            ("why did the last test fail", &["did", "fail"]),
+            ("how did the migration go", &["did", "go"]),
+            ("why did the build fail on push", &["did", "fail", "push"]),
+            ("why did the linter complain", &["did"]),
             ("why didn't it finish", &["didn", "finish"]),
             ("the saved video is gone", &[]),
             ("redirecti kaldırdık", &["kaldirdik"]),
@@ -1458,10 +1549,10 @@ mod tests {
     #[test]
     fn one_word_after_did_is_a_verb_as_well() {
         let one_of = |line: &str| Language::english().tense.deeds(line).one_of;
-        assert_eq!(
-            one_of("why did the last test fail"),
-            ["the", "last", "test", "fail"]
-        );
+        // "Complain" is none of the usual verbs.
+        let expected = ["the", "linter", "complain"];
+        assert_eq!(one_of("why did the linter complain"), expected);
+        assert_eq!(one_of("why did the last test fail"), [""; 0]);
         assert_eq!(one_of("why did you skip the last test"), [""; 0]);
         assert_eq!(one_of("why the last test failed"), [""; 0]);
     }
@@ -1575,6 +1666,19 @@ mod tests {
         let messages = [
             // The word that asks comes last.
             "on a supprimé la table quand",
+            "ça a planté pourquoi",
+            // Something else comes first.
+            "en staging qué versión pusimos",
+            "la rama del rediseño cómo se llamaba",
+            "beim checkout welchen anbieter haben wir genommen",
+            "in the old project how was the login done",
+            "j'ai mis quel port pour l'api",
+            "je voudrais savoir quelle version on a prise",
+            "how many of the 40 failed",
+            "weißt du noch wie wir das login gelöst haben",
+            "i forgot which port we picked",
+            "when and why did we drop redis",
+            "porque é que o deploy falhou",
             "rapor sayfası boş geliyodu neden",
             "dosyayı sildik niye",
             "what have you done with the old exporter",
@@ -1606,6 +1710,7 @@ mod tests {
             "did the migration on the invoices table ever finish",
             "i tried a longer timeout, did that do anything",
             "was it the cdn or the service worker",
+            "was a backup taken before the migration?",
             "push bildirimleri ios tarafında çalıştı mı",
             "jwt mi session mı seçtik",
             "hat das zertifikat am ende funktioniert",
@@ -1678,6 +1783,8 @@ mod tests {
             "how do i check if a file was changed",
             "qué mostramos si falla el pago",
             "cómo veo quién cambió esta línea",
+            // It only says that somebody knows something.
+            "n'oublie pas que j'ai changé le port",
             // "As" and "because".
             "como te dije, no lo toques",
             "usa pnpm, come ti ho detto",
@@ -1685,6 +1792,8 @@ mod tests {
             // The word that asks is inside of something else.
             "ya encontré por qué fallaba",
             "la page où on a ajouté le bouton est trop large",
+            "la branche sur laquelle j'ai travaillé est prête",
+            "o usuário precisa voltar pra página de onde veio",
             "neden çalışmadığını buldum",
             "what you wrote is wrong",
             "was du geschrieben hast stimmt nicht",
