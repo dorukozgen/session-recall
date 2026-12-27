@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 
 use crate::language::{Language, is_form_of, is_name};
+use crate::past::Deeds;
 use crate::query::{can_hold, fold, is_unspaced, word_starts};
 
 // The numbers here and in `recall` are those that found the right exchange most
@@ -46,6 +47,8 @@ struct Term {
     /// Whether it is a verb that says what was done: "saved" in "where was the
     /// video saved".
     is_deed: bool,
+    /// Whether it or another one like this is such a verb.
+    may_be_deed: bool,
 }
 
 /// Where a word of the topic is in a text.
@@ -67,15 +70,21 @@ impl Topic {
         let mut terms: Vec<Term> = Vec::new();
         // One line can be in another language than the next.
         for line in question.lines() {
-            let language = Language::of(line).unwrap_or(whole);
-            let deeds = language.tense.deeds(line);
+            let known = Language::of(line);
+            let language = known.unwrap_or(whole);
+            // Too little can tell the language and still be a question: "por qué falló".
+            let likely = known.map_or_else(|| Language::likely(line), |known| vec![known]);
+            let deeds: Vec<Deeds> = likely.iter().map(|one| one.tense.deeds(line)).collect();
             for piece in line.split_whitespace() {
-                let plain = fold(piece.trim_matches(|c: char| !c.is_alphanumeric()));
-                for word in words_of(piece, line, language) {
+                let parts = piece.split(|c: char| !c.is_alphanumeric()).map(fold);
+                let parts: Vec<String> = parts.collect();
+                let is_in = |list: &[String]| parts.iter().any(|part| list.contains(part));
+                for word in words_of(piece, line, language, &likely) {
                     let is_new = terms.iter().all(|term| term.word != word);
                     if is_new && terms.len() < MOST_TERMS {
                         let mut term = Term::new(word, language);
-                        term.is_deed = deeds.contains(&plain);
+                        term.is_deed = deeds.iter().any(|deeds| is_in(&deeds.verbs));
+                        term.may_be_deed = deeds.iter().any(|deeds| is_in(&deeds.one_of));
                         terms.push(term);
                     }
                 }
@@ -145,9 +154,15 @@ impl Topic {
             .iter()
             .zip(&weights.0)
             .zip(held.iter().zip(&said));
-        let news = terms.filter(|((term, _), _)| !term.is_deed);
-        news.map(|((_, weight), (held, said))| weight * (held - said).max(0.0))
-            .sum()
+        let (mut news, mut verb) = (0.0, 0.0_f64);
+        for ((term, weight), (held, said)) in terms.filter(|((term, _), _)| !term.is_deed) {
+            let new = weight * (held - said).max(0.0);
+            news += new;
+            if term.may_be_deed {
+                verb = verb.max(new);
+            }
+        }
+        news - verb
     }
 
     /// The words that are in none of the texts with these spots.
@@ -162,7 +177,8 @@ impl Topic {
 }
 
 /// Takes the words out of a piece of a question that say what it is about, folded.
-fn words_of(piece: &str, line: &str, language: &Language) -> Vec<String> {
+/// Those that say nothing in any of the `likely` languages are left out.
+fn words_of(piece: &str, line: &str, language: &Language, likely: &[&Language]) -> Vec<String> {
     let is_sign = |c: char| !c.is_alphanumeric();
     // These can make a name of a letter: "C++", "F#".
     let is_sign_but_name = |c: char| is_sign(c) && c != '+' && c != '#';
@@ -177,7 +193,10 @@ fn words_of(piece: &str, line: &str, language: &Language) -> Vec<String> {
     };
     let piece = piece.trim_matches(is_sign_but_name);
     let is_name = is_name(piece, line);
-    let is_common = |word: &str| !is_name && language.is_common(word);
+    // A word on its own is what somebody looks for: "CI".
+    let is_alone = line.split_whitespace().nth(1).is_none();
+    let is_in_another = |word: &str| !is_alone && likely.iter().any(|one| one.is_common(word));
+    let is_common = |word: &str| !is_name && (language.is_common(word) || is_in_another(word));
     let folded = fold(piece);
     let word = if is_name || is_common(&folded) {
         &folded
@@ -245,6 +264,7 @@ impl Term {
             word,
             language,
             is_deed: false,
+            may_be_deed: false,
         }
     }
 

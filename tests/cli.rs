@@ -1864,6 +1864,54 @@ fn a_question_about_the_work_at_hand_gets_nothing() {
 }
 
 #[test]
+fn a_verb_brings_nothing_up_where_only_the_work_at_hand_is_meant() {
+    let home = Home::new();
+    let session = |said: &[(&str, &str)], id: &str, day: u8| -> Vec<String> {
+        let said = said.iter().enumerate();
+        said.map(|(n, (kind, text))| {
+            let time = format!("2026-12-{day:02}T10:0{n}:00.000Z");
+            message(kind, &format!("{id}{n}000000"), &time, "/work/shop", text)
+        })
+        .collect()
+    };
+    // Each verb is there once. One that is in more messages weighs too little.
+    let old = [
+        ("user", "the upload test is red again"),
+        (
+            "assistant",
+            "The upload test did fail, the bucket was full.",
+        ),
+        ("user", "el servidor no responde"),
+        ("assistant", "El servidor falló por la memoria."),
+        ("user", "le conteneur est lent"),
+        ("assistant", "Le conteneur s'arrêtait à cause du disque."),
+    ];
+    let id = "abababab-0000-4000-8000-000000000001";
+    home.write("-work-shop", id, &session(&old, "a", 1));
+    let now = [
+        ("user", "run the test"),
+        ("assistant", "39 of 40 are green, one test is red."),
+    ];
+    home.write("-work-shop", AT_WORK, &session(&now, "b", 20));
+    for text in [
+        // After "did" the verb is the only other word, wherever it stands.
+        "why did the test fail",
+        // Too short to tell the language.
+        "por qué falló",
+        // With an apostrophe in front of it.
+        "pourquoi ça s'arrêtait",
+    ] {
+        assert_eq!(home.send(AT_WORK, text), "", "{text}");
+    }
+    // At the start of a session it can only mean the earlier one.
+    let out = home.send("new", "why did the test fail");
+    assert!(out.contains("a1000000"), "{out}");
+    // Two new words are more than a verb.
+    let out = home.send(AT_WORK, "why did the bucket upload fail");
+    assert!(out.contains("a1000000"), "{out}");
+}
+
+#[test]
 fn a_noun_that_looks_like_a_verb_is_still_a_topic() {
     let home = home_with_decisions();
     let said = [
