@@ -68,12 +68,14 @@ impl Topic {
         // One line can be in another language than the next.
         for line in question.lines() {
             let language = Language::of(line).unwrap_or(whole);
+            let deeds = language.tense.deeds(line);
             for piece in line.split_whitespace() {
+                let plain = fold(piece.trim_matches(|c: char| !c.is_alphanumeric()));
                 for word in words_of(piece, line, language) {
                     let is_new = terms.iter().all(|term| term.word != word);
                     if is_new && terms.len() < MOST_TERMS {
                         let mut term = Term::new(word, language);
-                        term.is_deed = language.tense.has_verb(piece);
+                        term.is_deed = deeds.contains(&plain);
                         terms.push(term);
                     }
                 }
@@ -407,6 +409,7 @@ mod tests {
                 &["lag", "habt", "cache", "geleert"],
             ),
             ("¿cuántas filas y adónde?", &["filas"]),
+            ("kupon limiti kaçtı, hangisiydi", &["kupon", "limiti"]),
             ("CI", &["ci"]),
             ("cosa abbiamo deciso per la CI?", &["ci"]),
             ("todo", &["todo"]),

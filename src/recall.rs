@@ -69,8 +69,8 @@ pub(crate) struct Recall {
     pub weight: f64,
     /// The same for what Claude still knows from the session itself.
     pub known: f64,
-    /// What the words weigh that the best message has and that nobody has said
-    /// yet in the session itself.
+    /// What the words weigh that the best exchange has and that Claude has not
+    /// used yet in the session itself.
     pub news: f64,
     /// How many sessions could be read.
     pub read: usize,
@@ -355,9 +355,9 @@ fn brevity(message: &Message) -> f64 {
 
 /// Takes out what Claude still knows from the session itself.
 ///
-/// Returns how well the best of what Claude said there fits. What the user
-/// said does not count, because that can be the same question. Also returns
-/// where anyone spoke of the topic at all.
+/// Returns how well the best of what Claude said there fits, and all words of
+/// the topic in it. What the user said does not count, because that can be the
+/// same question.
 fn split_off_known(
     index: &mut Index<'_>,
     session: &Session,
@@ -380,11 +380,9 @@ fn split_off_known(
     candidates.retain(|candidate| {
         let message = &candidate.message;
         let is_known = candidate.session == current && message.time > compacted;
-        if is_known {
-            said.extend(&candidate.spots);
-        }
         if is_known && message.speaker == Speaker::Claude {
             fit = fit.max(candidate.fit);
+            said.extend(&candidate.spots);
         }
         !is_known
     });

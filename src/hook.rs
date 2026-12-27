@@ -21,7 +21,7 @@ use crate::index::{Index, Kinds};
 use crate::lines::Line;
 use crate::list::latest_sessions;
 use crate::past::Asks;
-use crate::pointer::{Pointer, is_about_this_project, speaks_of_sessions};
+use crate::pointer::{Pointer, is_about_this_project};
 use crate::recall::{Question, latest, recall};
 use crate::store::{self, Session, Store, is_folder_of};
 use crate::text::{count, local_time};
@@ -37,10 +37,8 @@ const FITS_AT_THE_START: f64 = 0.4;
 /// But only a topic that weighs this much. "Did we commit?" fits everywhere.
 const SAYS_SOMETHING: f64 = 0.5;
 /// When only the tense points to earlier work, so much has to be found that
-/// nobody has spoken of yet. "Why did the test fail?" is about the work at hand.
+/// Claude has not spoken of yet. "Why did the test fail?" is about the work at hand.
 const IS_NEWS: f64 = 0.8;
-/// And this much, about one ordinary word, when other words may point there.
-const IS_NOT_ALL_KNOWN: f64 = 0.3;
 /// How many sessions are listed for a message that asks for them, and in how
 /// many characters.
 const LISTED: usize = 20;
@@ -195,9 +193,9 @@ fn recall_for(event: &Event, message: &str, pointer: Pointer) -> Option<String> 
         _ => 0.0,
     };
     let news = match pointer {
+        // Everything is news at the start, but there has to be more than a verb.
+        Pointer::Past(_) if is_new => SAYS_SOMETHING,
         Pointer::Past(_) => IS_NEWS,
-        // Who names another session means that one, whatever was said here.
-        Pointer::Vague if !speaks_of_sessions(message) => IS_NOT_ALL_KNOWN,
         _ => 0.0,
     };
     let is_likely = found.fit >= least && found.news >= news;
