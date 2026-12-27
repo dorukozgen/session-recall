@@ -171,6 +171,7 @@ fn words_of(piece: &str, line: &str, language: &Language) -> Vec<String> {
     // else a word that says nothing, as in "l'utente".
     let piece = match piece.split_once(['\'', '’']) {
         Some((before, after)) if language.joins && language.is_common(&fold(before)) => after,
+        Some((before, after)) if is_one_name(before, after) => after,
         Some((before, _)) => before,
         None => piece,
     };
@@ -197,6 +198,13 @@ fn words_of(piece: &str, line: &str, language: &Language) -> Vec<String> {
     let words = whole.into_iter().chain(parts);
     let words = words.filter(|word| word.chars().nth(1).is_some() && !is_common(word));
     words.map(str::to_owned).collect()
+}
+
+/// Whether a letter belongs to what comes after its apostrophe, as in "O'Reilly"
+/// and "d'angelo". In "X'te" and "I'm" that is only an ending.
+fn is_one_name(before: &str, after: &str) -> bool {
+    let is_letter = before.chars().nth(1).is_none() && before.chars().all(char::is_alphabetic);
+    is_letter && (after.starts_with(char::is_uppercase) || after.chars().nth(4).is_some())
 }
 
 /// Cuts up text in a script without spaces, where nothing shows the words. Two
@@ -399,6 +407,11 @@ mod tests {
             ("hani login'i düzeltiyorduk ya", &["login", "duzelt"]),
             ("kupon konusunu hatırlıyor musun", &["kupon", "konusunu"]),
             ("geçen chat'te git için ne konuşmuştuk", &["git"]),
+            // A letter with an apostrophe can be the beginning of a name.
+            ("what did we decide about O'Reilly", &["reilly"]),
+            ("o’reilly faturası ne olmuştu", &["reilly", "faturasi"]),
+            ("did we ask D'Arcy or L'Oréal", &["arcy", "oreal"]),
+            ("X'te ve 5'incisinde hangi afiş vardı", &["afis"]),
             // Words that ask are no topic either.
             (
                 "combien de lignes et lequel des imports",
