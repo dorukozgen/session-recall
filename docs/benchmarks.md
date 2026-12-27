@@ -35,6 +35,20 @@ The writers were asked to speak of the past in as many ways as people do, and in
 
 In the middle of some other real conversation, the right exchange was put in front of Claude for 66% of the fourth set, and with 0.5.1 for 50%.
 
+### One that is far ahead
+
+Version 0.6.0 put up to ten exchanges in front of Claude, and nearly always ten. With 0.6.1 it is only the best one when no other comes within 80% of it. That is so for 83 of the 388 questions of all four sets: the right one is the first for 72 of them, further down for 5, and not among them for 6. All questions were asked with both versions, as the first message of a session. 58 of the 83 are noticed.
+
+| | 0.6.0 | 0.6.1 |
+|---|---:|---:|
+| The right exchange is in front of Claude, of 388 | 291 | 288 |
+| Characters that are put in front of it, mean | 6,553 | 5,820 |
+| for the 58 with only one exchange | 5,780 | **2,297** |
+| Twelve of the 58, asked of real Claude: right answers | 12 | 12 |
+| time in total | 112 s | 105 s |
+
+The bar was chosen with these questions, so they show what it costs and not how it does with others. The command `recall`, which somebody runs on purpose, still shows all of them.
+
 ### Questions about the work at hand
 
 A question in the past tense is also how one asks about what happened a minute ago, and then nothing should be brought up. To test that, 167 points in real conversations were picked at random. Claude (Sonnet) read what had been said last and wrote what the same person might type next about it, with a verb in the past tense: "why did the test fail", "where did you put it". 122 of them are questions. Each was sent at its point, with everything that came later cut off, in all sessions. All short messages that were really sent were sent once more in the same way.
