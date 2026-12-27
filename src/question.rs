@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use crate::language::{Language, is_form_of, is_name};
-use crate::past::Deeds;
+use crate::past;
 use crate::query::{can_hold, fold, is_unspaced, word_starts};
 
 // The numbers here and in `recall` are those that found the right exchange most
@@ -76,17 +76,23 @@ impl Topic {
             let language = known.unwrap_or(whole);
             // Too little can tell the language and still be a question: "por qué falló".
             let likely = known.map_or_else(|| Language::likely(line), |known| vec![known]);
-            let deeds: Vec<Deeds> = likely.iter().map(|one| one.tense.deeds(line)).collect();
+            let (mut verbs, mut one_of) = (HashSet::new(), HashSet::new());
+            for deeds in likely.iter().map(|one| one.tense.deeds(line)) {
+                verbs.extend(deeds.verbs);
+                one_of.extend(deeds.one_of);
+            }
             for piece in line.split_whitespace() {
-                let parts = piece.split(|c: char| !c.is_alphanumeric()).map(fold);
-                let parts: Vec<String> = parts.collect();
-                let is_in = |list: &[String]| parts.iter().any(|part| list.contains(part));
+                let whole = piece.trim_matches(|c: char| !c.is_alphanumeric());
+                // The verb can come after an apostrophe, but not in the name of a file.
+                let parts = whole.split(['\'', '’']).filter(|_| !past::is_name(whole));
+                let parts: Vec<String> = parts.map(fold).collect();
+                let is_in = |list: &HashSet<String>| parts.iter().any(|part| list.contains(part));
                 for word in words_of(piece, line, language, &likely) {
                     let is_new = terms.iter().all(|term| term.word != word);
                     if is_new && terms.len() < MOST_TERMS {
                         let mut term = Term::new(word, language);
-                        term.is_deed = deeds.iter().any(|deeds| is_in(&deeds.verbs));
-                        term.may_be_deed = deeds.iter().any(|deeds| is_in(&deeds.one_of));
+                        term.is_deed = is_in(&verbs);
+                        term.may_be_deed = is_in(&one_of);
                         terms.push(term);
                     }
                 }
@@ -465,6 +471,19 @@ mod tests {
         assert_eq!(words(&"QWxhZGRpbjpv".repeat(20)), nothing);
         assert_eq!(words("geçen chat'te ne konuşmuştuk"), nothing);
         assert_eq!(words("what were we working on last time?"), nothing);
+    }
+
+    #[test]
+    fn a_verb_in_the_name_of_a_file_is_a_topic() {
+        let deeds = |question: &str| -> Vec<String> {
+            let terms = Topic::of(question).unwrap().terms.into_iter();
+            let deeds = terms.filter(|term| term.is_deed || term.may_be_deed);
+            deeds.map(|term| term.word).collect()
+        };
+        assert_eq!(deeds("where did you put saved.json"), ["put"]);
+        assert_eq!(deeds("which rows were saved in saved.json"), ["saved"]);
+        assert_eq!(deeds("why did you not serialize the cart"), ["serialize"]);
+        assert_eq!(deeds("neden updated_at alanını kaldırdık"), ["kaldirdik"]);
     }
 
     #[test]

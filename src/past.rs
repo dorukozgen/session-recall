@@ -53,8 +53,10 @@ struct Clause {
 struct Word {
     written: String,
     plain: String,
-    /// Whether it is a part of something like "built-in" or "isLoaded".
+    /// Whether it is a part of something like "built-in".
     is_part: bool,
+    /// Whether it is a part of a name like "isLoaded", "saved.json" or `updated_at`.
+    is_name: bool,
 }
 
 /// Takes a line apart where one statement or question ends and another begins,
@@ -83,11 +85,16 @@ fn clauses(line: &str, but: &str) -> Vec<Clause> {
         last_sign = sign;
     };
     for piece in line.split_whitespace() {
-        let is_name = piece.contains('-') || has_capitals_inside(piece);
+        let whole = piece.trim_matches(|c: char| !c.is_alphanumeric());
+        let (is_part, is_name) = (whole.contains('-'), is_name(whole));
         let piece: String = piece.nfc().collect::<String>().to_lowercase();
         let is_between = |c: char| !c.is_alphanumeric() && !is_combining_mark(c);
         for written in piece.split(is_between).filter(|word| !word.is_empty()) {
-            let word = Word::new(written, is_name);
+            let word = Word {
+                is_part,
+                is_name,
+                ..Word::new(written)
+            };
             let begins_another = word.is_in(but);
             if begins_another || words.len() == MOST_WORDS {
                 end(&mut words, None);
@@ -105,18 +112,20 @@ fn clauses(line: &str, but: &str) -> Vec<Clause> {
     clauses
 }
 
-/// Whether a word is written like a name in a program: "isLoaded".
-fn has_capitals_inside(word: &str) -> bool {
-    let mut letters = word.chars().skip_while(|c| !c.is_lowercase());
-    letters.any(char::is_uppercase)
+/// Whether something without a space is a name in a program and no word, or made of
+/// several: "isLoaded", "saved.json", `updated_at`.
+pub(crate) fn is_name(text: &str) -> bool {
+    let mut letters = text.chars().skip_while(|c| !c.is_lowercase());
+    text.contains(['.', '/', '\\', '_', ':', '@', '#', '=']) || letters.any(char::is_uppercase)
 }
 
 impl Word {
-    fn new(written: &str, is_part: bool) -> Self {
+    fn new(written: &str) -> Self {
         Self {
             written: written.to_owned(),
             plain: fold(written),
-            is_part,
+            is_part: false,
+            is_name: false,
         }
     }
 
@@ -741,10 +750,11 @@ impl Tense {
     }
 
     fn time_of(&self, words: &[Word], at: usize) -> Time {
+        const NOT: &str = "not ever never even";
         let word = &words[at];
         let next = words.get(at + 1);
-        // "Self-hosted" and "isLoaded" are names, in whatever language.
-        let is_name = word.is_part && !self.now.is_empty();
+        // "Self-hosted" says how something is. In French "a-t-on" is a verb.
+        let is_name = word.is_name || word.is_part && !self.now.is_empty();
         if is_name || next.is_some_and(|next| next.is_in(self.describes)) || self.is_noun(words, at)
         {
             return Time::None;
@@ -758,8 +768,11 @@ impl Tense {
             return Time::Either;
         }
         // "Where did you save it" has the verb after who did it, in its basic form.
-        let mut before = words[..at].iter().rev();
-        let is_told = before.next().is_some_and(|last| last.is_in(self.subjects));
+        // Between them there can be a "not" or "actually".
+        let is_between = |word: &Word| word.is_in(NOT) || word.is_in(ADVERBS);
+        let mut before = words[..at].iter().rev().skip_while(|word| is_between(word));
+        let is_told =
+            !is_between(word) && before.next().is_some_and(|last| last.is_in(self.subjects));
         let helps = before.find(|word| !word.is("t"));
         if is_told && helps.is_some_and(|helps| helps.is_in(self.inverts)) {
             return Time::Past;
@@ -1527,6 +1540,11 @@ mod tests {
         for (line, expected) in [
             // After "did" the verb has its basic form.
             ("where did you save the video", &["did", "save"][..]),
+            ("why did you not serialize it", &["did", "serialize"]),
+            (
+                "where did you put saved.json and updated_at",
+                &["did", "put"],
+            ),
             ("why did the last test fail", &["did", "fail"]),
             ("how did the migration go", &["did", "go"]),
             ("why did the build fail on push", &["did", "fail", "push"]),
