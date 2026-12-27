@@ -1,6 +1,6 @@
 //! Whether a message asks about something that has happened.
 //!
-//! "Which limit did we pick" has no word that points to earlier work. All that
+//! "Which change broke that" has no word that points to earlier work. All that
 //! tells is a question together with a verb in the past tense.
 //!
 //! This is not a grammar. It knows the words that ask, the most usual verbs and
@@ -380,9 +380,13 @@ impl Tense {
             };
             let word = &words[at];
             let is_today = |word: &Word| word.is_in("ahora agora");
+            // "Qué mostramos si falla" is about now.
+            let is_all_asked = asked.end == words.len();
             let is_past = |time: &Time| match time {
                 Time::Past => true,
-                Time::Either => !word.is_in(self.asks_how) && !words.iter().any(is_today),
+                Time::Either => {
+                    is_all_asked && !word.is_in(self.asks_how) && !words.iter().any(is_today)
+                }
                 Time::None => false,
             };
             !(is_added && at == first) && times[asked].iter().any(is_past)
@@ -509,9 +513,11 @@ impl Tense {
         let is_open = self.inverts.is_empty() && is_all && (!is_thing || is_all_said);
         let is_only = || times.iter().filter(|time| **time != Time::None).count() == 1;
         let is_marked = clause.is_question || is_open && is_only();
-        let is_asking =
-            is_mostly_other && (is_there(words, at + 1, self.begins) || at == first && is_marked);
-        is_asking.then_some(asked)
+        // "On a supprimé la table quand"
+        let is_last = at + 1 == all && times[..at].contains(&Time::Past);
+        let is_asking = is_mostly_other
+            && (is_there(words, at + 1, self.begins) || at == first && is_marked || is_last);
+        is_asking.then_some(if is_last { 0..all } else { asked })
     }
 
     /// Where the part of a clause ends that a word asks about: where a condition or
@@ -741,7 +747,8 @@ impl Tense {
         let is_participle = word.is_in(self.participles) || (self.participle)(&word.plain);
         let near = at.saturating_sub(self.reach)..at;
         if !self.now.is_empty() {
-            let is_told = last.is_some_and(|last| last.is_in(self.subjects))
+            // "Who set it up" is the past as well. In the present that is "who sets".
+            let is_told = last.is_some_and(|last| last.is_in(self.subjects) || last.is("who"))
                 && !has(&words[..at], self.wishes);
             let is_now = || {
                 has(&words[..at], self.now)
@@ -1247,7 +1254,9 @@ pub(crate) static ITALIAN: Tense = Tense {
         diventato diventata arrivato arrivata uscito uscita usciti uscite caduto caduta rimasto \
         rimasta rimasti partito partita sceso scesa salito salita nato nata cambiato sparito \
         sparita costato durato finito finita passato passata passati arrivati fallito fallita \
-        falliti crashato scaduto scaduta morto morta",
+        falliti crashato scaduto scaduta morto morta finiti finite andate venute arrivate partite \
+        cadute rimaste salite salite scese saliti scesi nati nate diventati diventate spariti \
+        sparite passate fallite scaduti scadute morti morte",
     be: "è sono sei siamo",
     reflexive: "si mi ti ci vi",
     between: "gia mai poi anche appena sempre ancora solo proprio piu davvero subito quasi pure \
@@ -1537,6 +1546,7 @@ mod tests {
     fn irregular_verbs_are_known() {
         let messages = [
             "whats the limit we set for uploads",
+            "who set up the first queue",
             "which key did it use and who sold it",
             "what drove the costs up",
             "how much it cost we knew, but what caught the bug",
@@ -1564,6 +1574,7 @@ mod tests {
     fn a_question_can_be_built_in_other_ways() {
         let messages = [
             // The word that asks comes last.
+            "on a supprimé la table quand",
             "rapor sayfası boş geliyodu neden",
             "dosyayı sildik niye",
             "what have you done with the old exporter",
@@ -1663,6 +1674,25 @@ mod tests {
             "can you fix what broke",
             "du hast den server neu gestartet",
             "you did run the formatter",
+            // What is asked ends before a condition, and before another question.
+            "how do i check if a file was changed",
+            "qué mostramos si falla el pago",
+            "cómo veo quién cambió esta línea",
+            // "As" and "because".
+            "como te dije, no lo toques",
+            "usa pnpm, come ti ho detto",
+            "lascia stare, perché l'ho già fatto",
+            // The word that asks is inside of something else.
+            "ya encontré por qué fallaba",
+            "la page où on a ajouté le bouton est trop large",
+            "neden çalışmadığını buldum",
+            "what you wrote is wrong",
+            "was du geschrieben hast stimmt nicht",
+            // The noun is not a verb, and what describes one is none either.
+            "cuál es el siguiente paso",
+            "was ist der aktuelle stand",
+            "which scheduled jobs run at night",
+            "pourquoi il y a un fichier généré ici",
             // These are headings.
             "what i tried: a restart and a new token",
             "was ich gemacht habe: neustart",

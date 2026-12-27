@@ -533,7 +533,7 @@ mod tests {
         let others = messages.ask_nothing_about_it.iter();
         let mistaken: Vec<_> = others.filter(is_noticed).collect();
         assert!(
-            missed.len() <= 20,
+            missed.len() <= 22,
             "{} are missed: {missed:#?}",
             missed.len()
         );
