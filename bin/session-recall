@@ -20,7 +20,9 @@ while IFS= read -r line; do
             ;;
     esac
 done <"$root/Cargo.toml"
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/session-recall/$version"
+# With the processor where the shell knows it, as on a Mac: a home folder can move
+# from one with Intel to one with Apple Silicon, where its program does not run.
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/session-recall/$version${HOSTTYPE:+-$HOSTTYPE}"
 for program in "$cache/session-recall" "$cache/session-recall.exe"; do
     if [ -x "$program" ]; then
         exec "$program" "$@"
@@ -121,9 +123,11 @@ build() {
     return 1
 }
 
-# Whether a file or folder is older than an hour, or a day where `find` cannot tell.
-is_old() {
-    [ -n "$(find "$1" -prune -mmin +60 2>/dev/null || find "$1" -prune -mtime +0 2>/dev/null)" ]
+# is_older <file or folder> <minutes>. Where `find` does not know minutes this is
+# true after a day or two. It must not be asked for "more than 0 days": on a Mac a
+# day that has begun counts as a whole one, so that is true after a second.
+is_older() {
+    [ -n "$(find "$1" -prune -mmin "+$2" 2>/dev/null || find "$1" -prune -mtime +1 2>/dev/null)" ]
 }
 
 # Makes a file, or fails when it is there. The shell does this in one step, so of
@@ -136,10 +140,10 @@ take() {
 # Takes away what an interrupted preparation left behind. Only one process does
 # that at a time, and it looks once more: by then there can be a new one.
 clear_old() {
-    is_old "$lock" || return 0
-    ! is_old "$cache/clearing" || rm -f "$cache/clearing"
+    is_older "$lock" 60 || return 0
+    ! is_older "$cache/clearing" 60 || rm -f "$cache/clearing"
     take "$cache/clearing" || return 0
-    ! is_old "$lock" || rm -rf "$lock" "$cache"/work.*
+    ! is_older "$lock" 60 || rm -rf "$lock" "$cache"/work.*
     rm -f "$cache/clearing"
 }
 
@@ -204,7 +208,7 @@ if [ "${1:-}" = hook ]; then
         echo '{"systemMessage":"session-recall could not set up its program, so it does nothing for now. To see why, ask Claude to run: session-recall --version"}'
     fi
     # What did not work is not tried again before the next day.
-    if [ -e "$cache/told" ] && [ -z "$(find "$cache/told" -prune -mtime +0)" ]; then
+    if [ -e "$cache/told" ] && ! is_older "$cache/told" 1440; then
         exit 0
     fi
     (

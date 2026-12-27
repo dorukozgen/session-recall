@@ -11,7 +11,7 @@ Answer from what was said and done in earlier sessions.
 
 ## 1. Start with what is already here
 
-The question was looked up when this skill opened. If something was found, it is next to this text and says that session-recall has already looked it up, or listed the sessions. If there is nothing like that, begin with `session-recall recall <question>`, or with `session-recall list` when the question is which sessions there are. The first time, that can take a minute or two.
+The question was looked up when this skill opened. If something was found, it is next to this text and says that session-recall has already looked it up, or listed the sessions. If there is nothing like that, begin with `session-recall recall '<question>'`, or with `session-recall list` when the question is which sessions there are. The first time, that can take a minute or two.
 
 - When it holds the answer, answer right away. Running a command to see the same again only takes time.
 - The excerpts were picked by their words. Judge which ones are really about the question and pass over the others.
@@ -21,14 +21,15 @@ The question was looked up when this skill opened. If something was found, it is
 
 | What is missing | Command |
 |---|---|
-| Any result, or a better one: ask in other words, or in the language it was talked about | `session-recall recall coupon field in the cart` |
+| Any result, or a better one: ask in other words, or in the language it was talked about | `session-recall recall 'coupon field in the cart'` |
 | The rest of an excerpt, or the conversation around it | `session-recall read 7c1e09ab:5d20f3aa --after 20` |
 | How a session ended | `session-recall read 7c1e09ab` |
 | Which files were changed, and what for | `session-recall files --project shop`, `session-recall files 7c1e09ab` |
 | When and why a file was changed | `session-recall files --path cart.rs` |
-| Which sessions there are, or one by its name | `session-recall list --since 12h`, `session-recall list checkout work` |
-| Every message that has certain words | `session-recall search redirect rule` |
+| Which sessions there are, or one by its name | `session-recall list --since 12h`, `session-recall list 'checkout work'` |
+| Every message that has certain words | `session-recall search 'redirect rule'` |
 
+- Always put words in single quotes, with a space in place of every quote or apostrophe in them: `'O Reilly'` finds "O'Reilly". Otherwise the shell can stop at a `?`, so that nothing is looked up, or take a part of them for a command.
 - `--project <part of the path>` (`.` is the current folder), `--since 7d` and `--until 2026-12-31` narrow all of them except `read`.
 - `search --tools` also looks at commands, file contents and error messages, `--summaries` at what was written when a session was compacted. `search` needs every word to be there; `recall` does not.
 - `files` covers edits, shell commands and subagents, but not what the user changed by hand.

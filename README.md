@@ -8,7 +8,7 @@ A [Claude Code](https://code.claude.com) plugin that gives every new session the
 
 Claude Code already stores every session on your disk, but a new session knows nothing of them. This plugin does three things about that:
 
-- **When your message points to earlier work, the answer is already there.** "What did we decide", "last time", "do you remember", "geçen konuşmuştuk": the plugin looks up what fits and puts it in front of Claude before it starts. That takes about 0.03 seconds, and Claude does not have to run anything.
+- **When your message clearly points to earlier work, the answer is already there.** "What did we decide", "last time", "do you remember", "geçen konuşmuştuk": the plugin looks up what fits and puts it in front of Claude before it starts. That takes about 0.03 seconds, and Claude does not have to run anything.
 - **When you ask for your sessions, the list is already there as well.** "Which sessions did I have open?", "reopen the chats that were active in the last 5 hours", "hangi oturumlar yarıda kaldı": Claude starts with the latest ones in front of it, and sees which of them were cut off before it was done.
 - **In all other cases Claude can look for itself**, with a skill and a small, fast program that searches your sessions, lists them and shows which files were changed and why.
 
@@ -32,10 +32,10 @@ Then start a new session. That makes the plugin download a ready-made program of
 |---|---|---|
 | Linux, Intel/AMD | yes | yes |
 | Linux, ARM | yes | not yet |
-| macOS, Apple Silicon and Intel | yes | not yet |
+| macOS 11 or later, Apple Silicon and Intel | yes | not yet |
 | Windows, only with [Git for Windows](https://git-scm.com/downloads/win) | yes | not yet |
 
-If the program does not run on your computer, or there is none for it (Alpine Linux, for example), it is built from source instead. That needs [Rust](https://rustup.rs) 1.88 or later, and takes a minute or two. If that does not work either, the plugin says so once and stays out of the way. Please [open an issue](https://github.com/dorukozgen/session-recall/issues) when that happens on a system in the table.
+If the program does not run on your computer, or there is none for it (Alpine Linux, for example), it is built from source instead. That needs [Rust](https://rustup.rs) 1.88 or later, on a Mac also Apple's command line tools (`xcode-select --install`), and takes a minute or two. If that does not work either, the plugin says so once and stays out of the way. Please [open an issue](https://github.com/dorukozgen/session-recall/issues) when that happens on a system in the table.
 
 To use the command in your own terminal as well, with Rust installed:
 
@@ -51,19 +51,19 @@ These are the commands behind it. They work in your terminal as well.
 
 | Question | Command |
 |---|---|
-| Anything, in your own words | `session-recall recall what did we decide about redirects` |
+| Anything, in your own words | `session-recall recall 'what did we decide about redirects?'` |
 | Which files did we change last in the shop, and why? | `session-recall files --project shop` |
 | Which sessions did I work in last, and which are unfinished? | `session-recall list` |
-| Which session was the domain setup in? | `session-recall list domain setup` |
+| Which session was the domain setup in? | `session-recall list 'domain setup'` |
 | How did that session end? | `session-recall read 7c1e09ab` |
-| Every message with these words | `session-recall search redirect rule` |
+| Every message with these words | `session-recall search 'redirect rule'` |
 
 ### Recall
 
 The examples are from a small, made-up history.
 
 ```console
-$ session-recall recall which redirect did we choose for www
+$ session-recall recall 'which redirect did we choose for www?'
 3 sessions, 2 KB, 0.00 s, the best match holds 100% of the question
 
 ~/code/shop  "Checkout bug"
@@ -100,7 +100,7 @@ The session in which something happened last comes first. "unfinished" means tha
 ### Search and read
 
 ```console
-$ session-recall search redirect rule --project shop
+$ session-recall search 'redirect rule' --project shop
 2 matches in 1 session (3 sessions, 3 KB, 0.0 s)
 
 ~/code/shop  "Domain setup"
@@ -148,7 +148,7 @@ Changes are grouped by the request they were made for. Edits, shell commands and
 
 - Everything runs on your computer. The program makes no network requests and never writes to your sessions. Only the script that starts it goes online, to download the program once per version. That comes from this repository's releases and has to match [checksums.txt](checksums.txt).
 - What is recalled becomes part of the current conversation, like any file Claude opens. That can be from another project.
-- To be fast, the program remembers where in your sessions the messages are. That index holds positions, the names of the folders and sessions they are in, and nothing of what was said. Only your user can read it. It is in `~/.cache/session-recall` and can be deleted at any time. With `SESSION_RECALL_NO_INDEX=1` it is not kept.
+- To be fast, the program remembers where in your sessions the messages are. That index holds positions, the names of the folders and sessions they are in, and nothing of what was said. Only your user can read it. It is in `~/.cache/session-recall` and can be deleted at any time. With `SESSION_RECALL_NO_INDEX` set to `1` it is not kept ([how to set it](#good-to-know)).
 - Text that looks like a password, key or token is replaced with `[redacted]` before anything is looked for in it, so searching for such a value finds nothing. This is a safety net that works by pattern, not a guarantee.
 
 ### Turning the automatic part off
@@ -166,7 +166,7 @@ Run `/plugin configure session-recall@dorukozgen` and set "Recall automatically"
 - Only sessions on this computer are looked at, and only as long as Claude Code keeps them (`cleanupPeriodDays`, 30 days by default).
 - What subagents wrote is not searched. The files they changed are listed.
 - The transcript format is internal to Claude Code and can change. Lines the program does not recognise are skipped.
-- If you would rather not run a downloaded program, set `SESSION_RECALL_FROM_SOURCE=1` before starting Claude Code and it is built from source.
+- If you would rather not run a downloaded program, put `{"env": {"SESSION_RECALL_FROM_SOURCE": "1"}}` into `~/.claude/settings.json` before you install the plugin, and it is built from source. Setting it in a terminal only works for what is started there, not for an app that is started from the Dock or a menu.
 
 ## Speed
 
@@ -174,14 +174,13 @@ Next to Claude Code without this plugin, on a laptop with an Intel Core Ultra 5 
 
 | | Claude Code alone | With session-recall |
 |---|---:|---:|
-| Twelve questions about earlier work | 1 right, 205 s | **11 right, 158 s** |
+| 24 questions about earlier work | 1 right, 324 s | **20 right, 263 s** |
 | Five more in the desktop app, with its session tools | 2 right, 1802 s | **5 right, 230 s** |
 | Three about which sessions there are, three times each | 2 of 9 right, 88 s | **9 of 9 right, 56 s** |
-| Search every session, tool output included | 6.7 s | **0.4 s** |
+| Search every session, tool output included | 7.4 s | **0.2 s** |
 | List the sessions with a command | 39 ms | 39 ms |
-| Show how the largest session ended | 39 ms | 37 ms |
 
-Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The twelve were chosen because their answers can be checked. Of all 84, the right place was shown for 94%, and for 85% it was in front of Claude before it started.
+Claude wrote the questions about earlier work, from conversations picked at random, the way the same person would ask weeks later. The 24 were picked from those with an answer that can be checked. Of all 168, the right place was found for 89%. For 62% it was in front of Claude before it started, and otherwise Claude had to look for itself. That depends on how you ask: "what did we decide about X" is noticed nearly always, "which limit was that" is not.
 
 [Benchmarks](docs/benchmarks.md) has all the numbers, how they were measured, and how to run them on your own history. [How it works](docs/design.md) explains why it is fast.
 

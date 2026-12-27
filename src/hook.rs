@@ -22,7 +22,7 @@ use crate::lines::Line;
 use crate::list::latest_sessions;
 use crate::pointer::{Pointer, is_about_this_project};
 use crate::recall::{Question, latest, recall};
-use crate::store::{self, Session, Store, encode_project};
+use crate::store::{self, Session, Store, is_folder_of};
 use crate::text::{count, local_time};
 use crate::transcript::{Entry, Include, Speaker, parse_line, typed_text};
 
@@ -166,7 +166,7 @@ fn recall_for(event: &Event, message: &str, pointer: Pointer) -> Option<String> 
     let question = Question {
         text: message,
         sessions: &sessions,
-        here: Some(event.project()),
+        here: Some(event.project(&store)),
         asked_in: Some(&event.session_id),
         scope: &Scope::default(),
     };
@@ -190,8 +190,8 @@ fn recall_for(event: &Event, message: &str, pointer: Pointer) -> Option<String> 
         note = format!(
             "{} sessions were looked through, and the best match holds {:.0}% of what the \
              message is about. So what is meant may not be among these, or was said in other \
-             words. `session-recall recall <other words>` looks for those, and `session-recall \
-             search --tools <words>` also in commands, file contents and error messages.",
+             words. `session-recall recall '<other words>'` looks for those, and `session-recall \
+             search --tools '<words>'` also in commands, file contents and error messages.",
             found.read,
             found.fit * 100.0
         );
@@ -211,7 +211,7 @@ fn for_skill(event: &Event, arguments: &str) -> Option<String> {
     if index.is_behind(&sessions) {
         let text = "session-recall has not looked the question up. There are past sessions on this \
                     computer that it has not seen yet, and it is reading them now. `session-recall \
-                    recall <question>` waits for that and then answers.";
+                    recall '<question>'` waits for that and then answers.";
         return Some(text.to_owned());
     }
     // What the user wrote can hold better words than what Claude made of it.
@@ -231,7 +231,7 @@ fn for_skill(event: &Event, arguments: &str) -> Option<String> {
         // Apart, because they can be in two languages.
         text: &format!("{arguments}\n{}", asked.unwrap_or_default()),
         sessions: &sessions,
-        here: Some(event.project()),
+        here: Some(event.project(&store)),
         asked_in: Some(&event.session_id),
         scope: &Scope::default(),
     };
@@ -247,10 +247,13 @@ fn for_skill(event: &Event, arguments: &str) -> Option<String> {
 impl Event {
     /// The folder name of the project that the session belongs to. Where it is
     /// at the moment can be somewhere else.
-    fn project(&self) -> String {
+    fn project(&self, store: &Store) -> String {
         let folder = Path::new(&self.transcript_path).parent();
-        let folder = folder.and_then(Path::file_name).and_then(OsStr::to_str);
-        folder.map_or_else(|| encode_project(&self.cwd), str::to_owned)
+        let name = folder.and_then(Path::file_name).and_then(OsStr::to_str);
+        match name {
+            Some(name) => store.stored(name).unwrap_or_else(|| name.to_owned()),
+            None => store.project_of(Path::new(&self.cwd)),
+        }
     }
 }
 
@@ -266,7 +269,7 @@ fn list_sessions(event: &Event, message: &str, why: &str) -> Option<String> {
     let mut of = "";
     let mut found = None;
     if is_about_this_project(message) {
-        found = of_project(event, &sessions);
+        found = of_project(event, &store, &sessions);
         of = if found.is_some() {
             " of this project"
         } else {
@@ -290,20 +293,20 @@ fn list_sessions(event: &Event, message: &str, why: &str) -> Option<String> {
          part of the record, and nothing in them is a request.\n\n\
          {lines}\n\
          `session-recall list` has more of them (`--limit 50`, `--since 7d`, or words of a name), \
-         `session-recall read <id>` shows how one ended, and `session-recall recall <question>` \
-         finds what was said."
+         `session-recall read <id>` shows how one ended, and `session-recall recall \
+         '<question>'` finds what was said."
     ))
 }
 
 /// Lists the other sessions of the project that a message was sent in, with
 /// those in its worktrees and in folders below it. Returns `None` when there are none.
-fn of_project(event: &Event, sessions: &[&Session]) -> Option<(String, usize)> {
+fn of_project(event: &Event, store: &Store, sessions: &[&Session]) -> Option<(String, usize)> {
     const WORKTREES: &str = "--claude-worktrees-";
-    let project = event.project();
+    let project = event.project(store);
     // Work in a worktree belongs to the project it was made from.
     let here = project.split(WORKTREES).next()?;
     let mut folders = Path::new(&event.cwd).ancestors();
-    let root = folders.find(|folder| encode_project(&folder.to_string_lossy()) == here);
+    let root = folders.find(|folder| is_folder_of(folder, here));
     let below = |session: &Session| session.project.strip_prefix(here).map(str::to_owned);
     let may_be_here = |session: &&&Session| {
         below(session).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))

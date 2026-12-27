@@ -11,7 +11,8 @@ mkdir -p "$plugin/bin" "$work/tools" "$work/system" "$work/server"
 cp "$repository/bin/session-recall" "$plugin/bin/"
 cp "$repository/Cargo.toml" "$plugin/"
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repository/Cargo.toml" | head -n 1)
-cache="$work/cache/session-recall/$version"
+# The launcher is run by /bin/sh, which can be one that knows the processor.
+cache="$work/cache/session-recall/$version$(env -i /bin/sh -c 'echo "${HOSTTYPE:+-$HOSTTYPE}"')"
 
 # Only these programs exist, so that nothing real is used by accident.
 for tool in sh sed mkdir rmdir rm mv cat chmod tr sha256sum shasum cp sleep find touch; do
@@ -71,11 +72,16 @@ is_clean() {
 # on <system> <processor>: what `uname` answers, and nothing prepared yet
 on() {
     rm -rf "$work/cache" "$work/urls" "$work/warmed" "$work/built-in"
+    now_on "$1" "$2"
+}
+# The same, but with what is there.
+now_on() {
     printf '#!/bin/sh\n[ "$1" = -s ] && echo "%s" || echo "%s"\n' "$1" "$2" >"$work/tools/uname"
     chmod +x "$work/tools/uname"
 }
 start() {
     $exec env -i HOME="$work/home" XDG_CACHE_HOME="$work/cache" ${FROM_SOURCE:+SESSION_RECALL_FROM_SOURCE=1} \
+        ${PROCESSOR:+HOSTTYPE=$PROCESSOR} \
         CLAUDE_PLUGIN_OPTION_AUTOMATIC="${CLAUDE_PLUGIN_OPTION_AUTOMATIC:-true}" \
         PATH="${ONLY:-$work/tools:$work/system}" "$plugin/bin/session-recall" "$@"
 }
@@ -128,20 +134,36 @@ run first
 rm "$work/urls"
 run second
 check "later runs download nothing" 'says "gnu: second" && [ ! -e "$work/urls" ]'
-ONLY="$work/none" run third
+# Not in front of the function: in the sh of a Mac it would stay set after it.
+ONLY="$work/none"
+run third
+ONLY=
 check "later runs start no other program" 'says "gnu: third"'
+
+PROCESSOR=x86_64
+on Darwin x86_64
+run hello
+now_on Darwin arm64
+PROCESSOR=arm64
+run hello
+check "a home folder that moved to another processor gets its program" 'says "aarch64-apple-darwin: hello"'
+PROCESSOR=
 
 on FreeBSD amd64
 run hello
 check "an unknown system builds" 'says "built: hello"'
 on Linux x86_64
-FROM_SOURCE=1 run hello
+FROM_SOURCE=1
+run hello
+FROM_SOURCE=
 check "it can be told to build" 'says "built: hello" && [ ! -e "$work/urls" ]'
 check "it builds in its own folder, not in the project" \
     '[ "$(cat "$work/built-in")" = "$(cd "$plugin" && pwd -P)" ]'
 touch "$work/target-is-set"
 on Linux x86_64
-FROM_SOURCE=1 run hello
+FROM_SOURCE=1
+run hello
+FROM_SOURCE=
 check "a target set for all projects does not matter" 'says "built: hello"'
 rm "$work/target-is-set"
 
@@ -177,6 +199,38 @@ run hook
 check "without telling the user a second time" '[ -z "$output" ]'
 cp "$work/cargo" "$work/tools/cargo"
 rm "$work/offline"
+
+# On a Mac as well, where `find` counts a day that has begun as a whole one.
+cat >"$work/tools/find" <<END
+#!/bin/sh
+left=\$#
+while [ \$left -gt 0 ]; do
+    case \$1 in
+        -mtime) set -- "\$@" -mmin "+\$((\${2#+} * 1440))" && shift 2 && left=\$((left - 2)) ;;
+        *) set -- "\$@" "\$1" && shift && left=\$((left - 1)) ;;
+    esac
+done
+exec "$work/system/find" "\$@"
+END
+chmod +x "$work/tools/find"
+touch "$work/offline"
+rm "$work/tools/cargo"
+on Darwin arm64
+run hook
+until_true '[ -e "$cache/failed" ]'
+run hook
+minutes_ago=$(date -d '3 minutes ago' +%Y%m%d%H%M 2>/dev/null || date -v-3M +%Y%m%d%H%M)
+touch -t "$minutes_ago" "$cache/told"
+for message in 1 2 3; do run hook; done
+sleep 1
+check "on a Mac it is not tried again after minutes either" '[ "$(downloads)" = 1 ]'
+touch -t 202001010000 "$cache/told"
+run hook
+until_true '[ "$(downloads)" = 2 ]'
+check "but the next day it is" '[ "$(downloads)" = 2 ]'
+until_true '[ ! -e "$cache/preparing" ]'
+rm "$work/tools/find" "$work/offline"
+cp "$work/cargo" "$work/tools/cargo"
 
 echo "echo changed" >>"$work/server/session-recall-x86_64-unknown-linux-gnu"
 on Linux x86_64

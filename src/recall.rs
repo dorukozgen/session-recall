@@ -21,7 +21,7 @@ use crate::lines::Line;
 use crate::query::{fold, may_hold, original_offset, word_starts};
 use crate::question::{Spot, Topic, Weights, number};
 use crate::redact::clean;
-use crate::store::{Session, encode_project, warn_unreadable};
+use crate::store::{Session, warn_unreadable};
 use crate::text::{count, excerpt, local_time, short, size, surroundings};
 use crate::transcript::{Entry, Include, Message, Speaker, Title, may_hold_title, parse_line};
 
@@ -97,7 +97,7 @@ pub(crate) fn run(index: &mut Index<'_>, args: &RecallArgs) -> Result<String> {
     let question = Question {
         text: &args.question.join(" "),
         sessions: &sessions,
-        here: here.map(|here| encode_project(&here.to_string_lossy())),
+        here: here.map(|here| index.store.project_of(&here)),
         asked_in: current.as_deref().filter(|_| !args.scope.include_current),
         scope: &args.scope,
     };
