@@ -33,6 +33,10 @@ pub(crate) fn asks_about_the_past(message: &str) -> Option<Asks> {
     asked.min()
 }
 
+/// Nobody writes so many words without a sign between them. The words of a clause
+/// are compared with each other, and in a pasted log that would take forever.
+const MOST_WORDS: usize = 100;
+
 /// A part of a sentence, with a verb of its own.
 struct Clause {
     words: Vec<Word>,
@@ -75,9 +79,11 @@ fn clauses(line: &str, but: &str) -> Vec<Clause> {
         let is_between = |c: char| !c.is_alphanumeric() && !is_combining_mark(c);
         for written in piece.split(is_between).filter(|word| !word.is_empty()) {
             let word = Word::new(written);
-            if word.is_in(but) {
+            let begins_another = word.is_in(but);
+            if begins_another || words.len() == MOST_WORDS {
                 end(&mut words, None);
-            } else {
+            }
+            if !begins_another {
                 words.push(word);
             }
         }
@@ -1043,6 +1049,19 @@ mod tests {
             "o que impedia o app de voltar",
         ];
         assert_eq!(others(&messages, Some(Asks::What)), [""; 0]);
+    }
+
+    #[test]
+    fn a_pasted_log_is_taken_apart_even_without_a_sign() {
+        let log = "the file changed ".repeat(1000);
+        let clauses = clauses(&log, "");
+        assert!(
+            clauses
+                .iter()
+                .all(|clause| clause.words.len() <= MOST_WORDS)
+        );
+        let words: usize = clauses.iter().map(|clause| clause.words.len()).sum();
+        assert_eq!(words, 3000);
     }
 
     #[test]
