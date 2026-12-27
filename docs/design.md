@@ -33,7 +33,7 @@ What remains is Claude reading and writing.
 
   Programs have sessions and chats as well, so the word alone says nothing. The words of the sentence are weighed: a question for which ones, "my", a recent time, a state such as "running", and what one does with sessions. One of these is not enough, and anything that belongs to a program ("page", "endpoint", "user") rules it out (`src/pointer.rs`).
 
-In all of these the topic needs words that are not everywhere, and Claude must not have talked about it in this conversation already. Long messages are left alone, because they bring their context along. Of 1,233 short messages in a real history, 14 get excerpts and 14 the list of sessions. The skill covers everything else.
+In all of these the topic needs words that are not everywhere, and Claude must not have talked about it in this conversation already. Long messages are left alone, because they bring their context along. Of 1,236 short messages in a real history, 16 get excerpts and 14 the list of sessions. The skill covers everything else.
 
 **What a session has forgotten is past as well.** After a long session is compacted, Claude only has a summary. What was said before that is recalled like any other session.
 
@@ -80,14 +80,14 @@ Many questions about earlier work have no word that says so. "Which pull request
 
 **Is it such a question?** `src/past.rs` has a small table for each of the seven languages: words that ask, the usual verbs in the past, and endings that hardly any other word has. The language of a line is decided first, because "was" asks in German and tells of the past in English. Then it looks at one part of a sentence at a time, because "I restarted it, what should I do next" asks nothing about the past. What makes this harder than it sounds:
 
-- Words that ask also join sentences. "Show me which tests failed", "ya encontré por qué fallaba" and "I updated it, which broke the build" ask nothing. So such a word only counts at the beginning of its part of a sentence, which can come after "so", "can you tell me" or "I forgot", and after the only verb there ("on a choisi quoi"). In Turkish it can stand anywhere before the verb.
+- Words that ask also join sentences. "Show me which tests failed", "ya encontré por qué fallaba" and "I updated it, which broke the build" ask nothing. So such a word only counts at the beginning of its part of a sentence. Before it there can be "so", "can you tell me" or "I forgot", and what the question is about ("la rama del rediseño cómo se llamaba"). In the languages that also ask after the verb it counts there as well ("on a choisi quoi"), and in Turkish anywhere before the verb.
 - Some of them also mean "as" or "because": "como te dije, no lo toques", "lascia stare, perché l'ho già fatto". Next to another part of a sentence they do not count.
 - The verb can belong to something else. "How do I undo a commit that was pushed" and "what happens if the token was revoked" are about now. So the question's own verb decides, and what comes after a condition or another question does not count.
 - The same form can be a state. "Why is this deprecated" and "warum ist das als veraltet markiert" are about now.
 - Many nouns look like verbs: "estado", "données", "Zertifikat", "el siguiente paso". So a participle only counts together with "have" or "be", and what follows an article is a noun. In Turkish the last verb of a clause decides: in "redirecti kaldırdık" the first word is the thing that was removed.
 - "What if we moved it" and "ne yazık ki düzelmedi" are fixed phrases.
 
-**Is it about the work at hand?** The conversation itself tells. What the best match has of the topic is compared with what Claude has said since the session began or was last compacted. The words that are new have to weigh enough: about two ordinary words, or one that is rare. Verbs in the past do not count for this. "Where did you save the video" has hardly any other word, and people have saved things in every session. After "did" nothing shows which word is the verb, so there the one that weighs most does not count: "why did the test fail" has nothing new when Claude has spoken of the test. What the user said does not count as known, because that can be the same question, asked once more in other words.
+**Is it about the work at hand?** The conversation itself tells. What the best match has of the topic is compared with what Claude has said since the session began or was last compacted. The words that are new have to weigh enough: about two ordinary words, or one that is rare. Verbs in the past do not count for this. "Where did you save the video" has hardly any other word, and people have saved things in every session. After "did" the verb looks like any other word. The usual ones are known, and when there is none of them, the word that weighs most does not count. So "why did the test fail" has nothing new when Claude has spoken of the test. What the user said does not count as known, because that can be the same question, asked once more in other words.
 
 In a session that has only begun Claude has said nothing, so everything is new. There, three things are different:
 
