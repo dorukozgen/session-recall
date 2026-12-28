@@ -253,4 +253,4 @@ These times are with the files in the system's cache. With none of them there, a
 - Claude answered only 62 questions in full, most of them once.
 - The time of an answer depends on how busy Anthropic's servers are. The runs with and without the plugin took turns, so that this affects both.
 - Claude Code's tools do things this program cannot, such as showing which sessions are running and sending them a message.
-- ARM, macOS and Windows have not been measured. The programs for macOS have never run on a real Mac: only their files were checked, and the script that starts them was tried with a stand-in for the system's own tools.
+- ARM, macOS and Windows have not been measured. The program passes the checks on GitHub there, which say that it works and not how fast it is in daily use.
