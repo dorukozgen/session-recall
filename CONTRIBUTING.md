@@ -77,7 +77,7 @@ A change that is meant to make something faster or better needs a measurement of
 
 ## Before you open a pull request
 
-Please run these checks yourself, and say in the pull request which system you used. They run on GitHub as well, for Linux, macOS and Windows.
+Please run these checks yourself, and say in the pull request which system you used. They run on GitHub as well, for Linux, macOS and Windows. Only Macs with Apple Silicon have their turn with a release, because GitHub often has none free.
 
 ```bash
 cargo fmt --check
@@ -114,6 +114,8 @@ The oldest supported Rust is checked as well, with `rustup toolchain install 1.8
 ## Releases
 
 This part is for maintainers. Raise the version in `Cargo.toml`, `Cargo.lock` and `.claude-plugin/plugin.json`, and run `scripts/release.sh`, which builds the programs for all platforms and writes `checksums.txt`. Commit that, publish the release with the files in `dist/`, and only then merge into `main`. The marketplace installs from `main`, so the other way round people would get a version without programs.
+
+Publishing starts the release check on GitHub. It runs the new programs on every system, and all tests on a Mac with Apple Silicon. When that job was cancelled, no such Mac was free, so start it again. It can also be started by hand for a branch, with `gh workflow run release.yml --ref <branch>`, to try a change on Apple Silicon before its release.
 
 ## License
 
