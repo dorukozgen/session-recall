@@ -1,4 +1,5 @@
-# Runs the ready-made programs of a release on the systems they are made for.
+# Runs the ready-made programs of a release on the systems they are made for, and
+# the tests on the one that CI leaves out.
 name: Release check
 
 on:
@@ -31,3 +32,15 @@ jobs:
           echo '{"type":"user","uuid":"a1000000","timestamp":"2026-12-01T10:00:00.000Z","cwd":"/work","message":{"content":"Dönüşüm planı"}}' > home/projects/-work/aaaaaaaa.jsonl
           CLAUDE_CONFIG_DIR="$PWD/home" bin/session-recall search donusum plani | tee output.txt
           grep "1 match in 1 session" output.txt
+      # Also when there is nothing to download yet, so that a change can be tried on
+      # Apple Silicon before its release. The last line has a cache of its own, or it
+      # would find the program that was downloaded and build nothing.
+      - name: All tests pass on Apple Silicon
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo test --locked
+          sh tests/launcher.sh
+          cargo bench --locked -- --size 20
+          XDG_CACHE_HOME="$PWD/built" SESSION_RECALL_FROM_SOURCE=1 bin/session-recall --version
