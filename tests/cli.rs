@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
+use unicode_normalization::UnicodeNormalization;
 
 const ALPHA: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const BETA: &str = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -236,7 +237,8 @@ fn a_folder_with_a_very_long_name_is_found() {
     const LONG: usize = 230;
     let folders = tempfile::tempdir().unwrap();
     let folder = real(folders.path());
-    let missing = LONG - folder.to_str().unwrap().len() - 1;
+    // Every character becomes one in the name of a project, also one of several bytes.
+    let missing = LONG - folder.to_str().unwrap().chars().count() - 1;
     let folder = folder.join(&"part-of-a-path-".repeat(LONG)[..missing]);
     fs::create_dir_all(&folder).unwrap();
     let cwd = folder.to_str().unwrap();
@@ -268,10 +270,15 @@ fn a_folder_is_found_however_its_accents_are_stored() {
     let [together, apart] = ["d\u{fc}kkan", "du\u{308}kkan"];
     let folders = tempfile::tempdir().unwrap();
     let folders = real(folders.path());
-    let encode = |path: &Path| -> String {
-        let is_kept = |c: char| c.is_ascii_alphanumeric();
-        let path = path.to_str().unwrap().chars();
-        path.map(|c| if is_kept(c) { c } else { '-' }).collect()
+    // It is made of the whole path, whose other folders can have accents as well.
+    let encode = |path: &Path, is_together: bool| -> String {
+        let path = path.to_str().unwrap();
+        let path: String = if is_together {
+            path.nfc().collect()
+        } else {
+            path.nfd().collect()
+        };
+        path.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
     };
     for (stored, named) in [
         (together, together),
@@ -287,7 +294,7 @@ fn a_folder_is_found_however_its_accents_are_stored() {
             message(kind, id, "2026-12-01T10:00:00.000Z", &cwd, text)
         };
         let lines = [say("user", "a1", "vitrin"), say("assistant", "a2", "done")];
-        home.write(&encode(&folders.join(named)), ALPHA, &lines);
+        home.write(&encode(&stored, named == together), ALPHA, &lines);
         for typed in [together, apart, "DÜKKAN", "."] {
             let mut command = home.command(&["list", "--project", typed]);
             let output = command.current_dir(&stored).output().unwrap();
