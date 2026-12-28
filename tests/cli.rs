@@ -3,10 +3,12 @@
 #![allow(clippy::unwrap_used, reason = "a failed setup should fail the test")]
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
+use unicode_normalization::UnicodeNormalization;
 
 const ALPHA: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const BETA: &str = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -218,13 +220,26 @@ fn the_project_filter_works_with_and_without_accents() {
     );
 }
 
+/// The path that a program sees when it is started in a folder. On a Mac the one for
+/// temporary files is behind a link, and on Windows its name can be a short form.
+fn real(folder: &Path) -> PathBuf {
+    let folder = fs::canonicalize(folder).unwrap();
+    // Windows puts this in front, but not of the folder a program is in.
+    let path = folder.to_str().unwrap();
+    path.strip_prefix(r"\\?\")
+        .map_or(folder.clone(), PathBuf::from)
+}
+
 #[test]
 fn a_folder_with_a_very_long_name_is_found() {
+    // Longer than Claude Code lets a name be, and shorter than Windows lets the folder
+    // be that a program is started in.
+    const LONG: usize = 230;
     let folders = tempfile::tempdir().unwrap();
-    let folder = fs::canonicalize(folders.path()).unwrap();
-    let folder = folder
-        .join("part-of-a-path".repeat(8))
-        .join("and-another-one".repeat(8));
+    let folder = real(folders.path());
+    // Every character becomes one in the name of a project, also one of several bytes.
+    let missing = LONG - folder.to_str().unwrap().chars().count() - 1;
+    let folder = folder.join(&"part-of-a-path-".repeat(LONG)[..missing]);
     fs::create_dir_all(&folder).unwrap();
     let cwd = folder.to_str().unwrap();
     let in_json = cwd.replace('\\', r"\\");
@@ -254,11 +269,16 @@ fn a_folder_is_found_however_its_accents_are_stored() {
     // often stores it. Claude Code can name its folder after either.
     let [together, apart] = ["d\u{fc}kkan", "du\u{308}kkan"];
     let folders = tempfile::tempdir().unwrap();
-    let folders = fs::canonicalize(folders.path()).unwrap();
-    let encode = |path: &std::path::Path| -> String {
-        let is_kept = |c: char| c.is_ascii_alphanumeric();
-        let path = path.to_str().unwrap().chars();
-        path.map(|c| if is_kept(c) { c } else { '-' }).collect()
+    let folders = real(folders.path());
+    // It is made of the whole path, whose other folders can have accents as well.
+    let encode = |path: &Path, is_together: bool| -> String {
+        let path = path.to_str().unwrap();
+        let path: String = if is_together {
+            path.nfc().collect()
+        } else {
+            path.nfd().collect()
+        };
+        path.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
     };
     for (stored, named) in [
         (together, together),
@@ -274,7 +294,7 @@ fn a_folder_is_found_however_its_accents_are_stored() {
             message(kind, id, "2026-12-01T10:00:00.000Z", &cwd, text)
         };
         let lines = [say("user", "a1", "vitrin"), say("assistant", "a2", "done")];
-        home.write(&encode(&folders.join(named)), ALPHA, &lines);
+        home.write(&encode(&stored, named == together), ALPHA, &lines);
         for typed in [together, apart, "DÜKKAN", "."] {
             let mut command = home.command(&["list", "--project", typed]);
             let output = command.current_dir(&stored).output().unwrap();
@@ -2159,7 +2179,7 @@ fn recall_finds_changes_whose_request_is_older_than_the_period() {
 #[test]
 fn recall_without_a_topic_shows_the_last_session_of_the_project() {
     let home = Home(tempfile::tempdir().unwrap());
-    let folder = fs::canonicalize(home.0.path()).unwrap();
+    let folder = real(home.0.path());
     let encoded = folder
         .to_str()
         .unwrap()

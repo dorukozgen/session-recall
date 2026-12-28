@@ -2,7 +2,7 @@
 
 Reports, words for a language and code are all welcome. Three things help most at the moment:
 
-- **Trying it on a Mac, on Windows or on Linux with ARM.** The programs for these are built, but have not run on a real computer yet. "It works" is a useful report as well.
+- **Using it on a Mac, on Windows or on Linux with ARM.** It passes the checks on GitHub there, but nobody has said yet how it does in real work. "It works" is a useful report as well.
 - **Sentences that are misread**, above all in German, French, Spanish, Portuguese and Italian. These were only tried with made-up messages.
 - **Questions that brought up nothing, or the wrong thing.**
 
@@ -77,7 +77,7 @@ A change that is meant to make something faster or better needs a measurement of
 
 ## Before you open a pull request
 
-Please run these checks yourself, and say in the pull request which system you used. They are set up on GitHub as well, for Linux, macOS and Windows, but do not always start there.
+Please run these checks yourself, and say in the pull request which system you used. They run on GitHub as well, for Linux, macOS and Windows.
 
 ```bash
 cargo fmt --check

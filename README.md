@@ -28,12 +28,12 @@ In Claude Code:
 
 Then start a new session. That makes the plugin download a ready-made program of a few megabytes for your computer and check it, in the background. A few seconds later it works. You do not need Rust or anything else.
 
-| System | Ready-made program | Tried on a real computer |
+| System | Ready-made program | Tried |
 |---|---|---|
-| Linux, Intel/AMD | yes | yes |
-| Linux, ARM | yes | not yet |
-| macOS 11 or later, Apple Silicon and Intel | yes | not yet |
-| Windows, only with [Git for Windows](https://git-scm.com/downloads/win) | yes | not yet |
+| Linux, Intel/AMD | yes | in daily use |
+| Linux, ARM | yes | in the checks on GitHub |
+| macOS 11 or later, Apple Silicon and Intel | yes | in the checks on GitHub |
+| Windows, only with [Git for Windows](https://git-scm.com/downloads/win) | yes | in the checks on GitHub |
 
 If the program does not run on your computer, or there is none for it (Alpine Linux, for example), it is built from source instead. That needs [Rust](https://rustup.rs) 1.88 or later, on a Mac also Apple's command line tools (`xcode-select --install`), and takes a minute or two. If that does not work either, the plugin says so once and stays out of the way. Please [open an issue](https://github.com/dorukozgen/session-recall/issues) when that happens on a system in the table.
 
